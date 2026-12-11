@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+ <title>QConsolidate · map layers and a location pin</title>
+ <defs>
+  <linearGradient id="ocean" x1="0" y1="0" x2=".85" y2="1">
+   <stop stop-color="#104763"/><stop offset="1" stop-color="#08233c"/>
+  </linearGradient>
+  <linearGradient id="land" x1="0" x2="1" y1="0" y2=".6">
+   <stop stop-color="#93f3ca"/><stop offset="1" stop-color="#16cbb8"/>
+  </linearGradient>
+ </defs>
+ <rect x="3" y="3" width="122" height="122" rx="29" fill="url(#ocean)"/>
+ <path d="M19 82 64 105 109 82" fill="none" stroke="#55a5ef" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+ <path d="M19 65 64 88 109 65" fill="none" stroke="#18c6c1" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+ <path d="M18 45 61 24 Q64 22 67 24 L110 45 Q116 48 110 52 L67 74 Q64 76 61 74 L18 52 Q12 48 18 45Z" fill="url(#land)"/>
+ <path d="M18 45 45 32 61 41 36 61 18 52 Q12 48 18 45Z" fill="#e1fff2"/>
+ <path d="M64 61C60 57 42 39 42 28a22 22 0 1 1 44 0c0 11-18 29-22 33Z" transform="translate(0 6)" fill="#ffbc47" stroke="#0d3650" stroke-width="6" stroke-linejoin="round"/>
+ <circle cx="64" cy="34" r="8" fill="#0d3650"/>
+</svg>

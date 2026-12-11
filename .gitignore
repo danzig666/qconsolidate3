@@ -5,3 +5,6 @@
 *.log*
 *.7z
 
+__pycache__/
+dist/
+.ruff_cache/
