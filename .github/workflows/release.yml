@@ -1,0 +1,33 @@
+name: Publish verified plugin
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and verify the tested ZIP
+        run: |
+          set -eu
+          python3 tools/build.py
+          cd dist
+          test -f "qconsolidate3-${GITHUB_REF_NAME#v}.zip"
+          sha256sum --check "../releases/$GITHUB_REF_NAME.sha256"
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "QConsolidate3 $version" \
+            --notes-file "releases/$GITHUB_REF_NAME.md" \
+            "dist/qconsolidate3-$version.zip"

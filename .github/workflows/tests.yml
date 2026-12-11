@@ -1,5 +1,10 @@
 name: Packaged plugin
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['releases/**', '.github/workflows/release.yml']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 
