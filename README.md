@@ -4,7 +4,7 @@
 
 Package a QGIS project for another computer. Choose a folder or ZIP, review the layers, and open the resulting QGZ with its local data alongside it.
 
-**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.0.0/qconsolidate3-1.0.0.zip)** · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
+**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.0.0/qconsolidate3-1.0.0.zip)** · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
 
 QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 
@@ -82,6 +82,12 @@ The integration suite loads the built ZIP from a temporary profile. The [manual 
 The exporter stages data beside the destination, checks datasets and verifies ZIP contents before publication. Leave space for both the staged folder and the archive. POSIX ZIP publication requires hard-link support. Use folder mode if the filesystem lacks it. Large operations run on the QGIS main thread, with cancellation checks between batches.
 
 [Report an issue](https://github.com/danzig666/qconsolidate3/issues) with your QGIS version, provider, export format and a minimal project without sensitive data.
+
+### Preparing a release
+
+Record user-visible changes as short bullets under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Before tagging, move them under a heading matching the tag exactly, such as `## v1.1.0`. Keep one change per line beginning with `- `. Preview the GitHub release text with `python3 tools/release_notes.py v1.1.0`.
+
+Update the metadata version, build and test the ZIP, then commit its checksum in `releases/v1.1.0.sha256`. The tag workflow verifies the package and publishes only the matching changelog section with installation instructions. Missing, duplicate or bullet-free entries stop publication.
 
 ## Credits and license
 
