@@ -242,7 +242,7 @@ class PackageDialog(QDialog):
         self.links.setVisible(bool(linked))
         self.table.setRowCount(len(self.items))
         for row, item in enumerate(self.items):
-            layer = self.project.mapLayer(item.id)
+            layer = self.project.mapLayer(item.id) or self.project.mainAnnotationLayer()
             details = item.reason
             if not details and isinstance(layer, QgsVectorLayer):
                 details = QgsWkbTypes.displayString(layer.wkbType())

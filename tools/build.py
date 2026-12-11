@@ -10,6 +10,7 @@ FILES = (
     "qconsolidate.py",
     "dialog.py",
     "bundle.py",
+    "datasets.py",
     "icons/qconsolidate.png",
     "icons/qconsolidate.svg",
     "metadata.txt",

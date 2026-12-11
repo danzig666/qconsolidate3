@@ -26,3 +26,8 @@ jobs:
       - uses: actions/checkout@v5
       - run: python3 tools/build.py
       - run: python3 tests/test_package.py
+      - name: Restore all nine layer types after hiding the sources
+        run: |
+          fixtures=$(mktemp -d)
+          python3 tools/fetch_fixtures.py "$fixtures"
+          python3 tools/check_portability.py "$fixtures"

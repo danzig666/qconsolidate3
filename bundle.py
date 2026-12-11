@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from osgeo import gdal
 from qgis.core import (
     Qgis,
+    QgsProject,
     QgsFeature,
     QgsFields,
     QgsRasterLayer,
@@ -20,6 +21,10 @@ from qgis.core import (
     QgsVectorLayer,
 )
 
+from . import datasets
+
+LOCAL = "Copy dataset"
+PROJECT = "In project"
 GPKG = "GeoPackage"
 SHP = "Shapefile"
 LINK = "Keep linked"
@@ -68,11 +73,28 @@ def plan(project, vector_format=GPKG):
         reason = ""
         if not layer.isValid():
             action, reason = INVALID, "Repair this layer before packaging"
+        elif layer.type() in (Qgis.LayerType.Annotation, Qgis.LayerType.Group):
+            action, reason = PROJECT, "Saved in project XML"
+        elif layer.type() == Qgis.LayerType.Plugin:
+            action, reason = LINK, "Requires plugin layer type " + layer.pluginLayerType()
+        elif layer.type() in (
+            Qgis.LayerType.PointCloud,
+            Qgis.LayerType.VectorTile,
+            Qgis.LayerType.Mesh,
+            Qgis.LayerType.TiledScene,
+        ) or (
+            layer.providerType() == "wms"
+            and {"type=mbtiles", "type=xyz"}.intersection(layer.source().split("&"))
+        ):
+            path = datasets.source_file(layer)
+            if path and (path.is_file() or datasets.tile_template(path)):
+                action, reason = LOCAL, layer.providerType()
+            else:
+                action, reason = LINK, "External dataset or service"
         elif isinstance(layer, QgsVectorLayer):
             if layer.providerType().lower() in (
                 "wfs",
                 "arcgisfeatureserver",
-                "virtual",
                 "vectortile",
                 "oapif",
             ):
@@ -99,6 +121,11 @@ def plan(project, vector_format=GPKG):
         else:
             action, reason = LINK, layer.providerType() or "External layer"
         items.append(Item(key, layer.name(), action, reason))
+    notes = project.mainAnnotationLayer()
+    if notes.items():
+        items.append(
+            Item(notes.id(), notes.name() or "Main annotations", PROJECT, "Main annotations")
+        )
     return sorted(items, key=lambda x: (x.name.casefold(), x.id))
 
 
@@ -286,6 +313,8 @@ def _patch(doc, nodes, changes):
         _set_text(_element(node, "datasource"), uri)
         p = _element(node, "provider")
         _set_text(p, provider)
+        if provider != "ogr":
+            continue
         p.setAttribute("encoding", "UTF-8")
         subset = _element(node, "subsetString")
         if subset is not None:
@@ -299,33 +328,146 @@ def _patch(doc, nodes, changes):
     home = _element(doc.documentElement, "homePath")
     if home is not None:
         home.setAttribute("path", "")
-    properties = _element(doc.documentElement, "properties")
-    for props in properties.getElementsByTagName("Paths") if properties is not None else ():
-        absolute = _element(props, "Absolute")
-        if absolute is not None:
-            _set_text(absolute, "false")
+    # QGIS 4 writes both named properties and legacy element names.
+    for props in doc.documentElement.childNodes:
+        if props.nodeName != "properties":
+            continue
+        for paths in props.childNodes:
+            if paths.nodeName == "Paths" or (
+                paths.nodeName == "properties" and paths.getAttribute("name") == "Paths"
+            ):
+                for flag in paths.childNodes:
+                    if flag.nodeName == "Absolute" or (
+                        flag.nodeName == "properties" and flag.getAttribute("name") == "Absolute"
+                    ):
+                        _set_text(flag, "false")
 
 
 def _project_copy(path, member, doc, dest):
     """Preserve attachments and the auxiliary SQLite database without extracting the archive."""
     with ZipFile(dest, "x", ZIP_DEFLATED, allowZip64=True) as out:
         out.writestr(dest.stem + ".qgs", doc.toxml(encoding="utf-8"))
-        if path.suffix.lower() == ".qgs":
+        plain = path.suffix.lower() == ".qgs"
+        archive = path
+        if plain:
             aux = path.with_suffix(".qgd")
             if aux.is_file():
                 out.write(aux, dest.stem + ".qgd")
-        else:
-            with ZipFile(path) as src:
-                for entry in src.infolist():
-                    name = entry.filename
-                    if name == member or entry.is_dir():
-                        continue
-                    if name == str(Path(member).with_suffix(".qgd")):
-                        name = dest.stem + ".qgd"
-                    if name.startswith("/") or ".." in Path(name).parts or "\\" in name:
-                        raise PackageError("Invalid attachment name in QGZ.")
-                    with src.open(entry) as reader, out.open(name, "w", force_zip64=True) as writer:
-                        shutil.copyfileobj(reader, writer)
+            archive = path.with_name(path.stem + "_attachments.zip")
+            if not archive.is_file():
+                return
+        names = {name.casefold() for name in out.namelist()}
+        with ZipFile(archive) as src:
+            for entry in src.infolist():
+                name = entry.filename
+                if entry.is_dir() or (not plain and name == member):
+                    continue
+                if not plain and name == str(Path(member).with_suffix(".qgd")):
+                    name = dest.stem + ".qgd"
+                elif name.lower().endswith((".qgd", ".qgs")):
+                    raise PackageError("Attachment conflicts with project files.")
+                if (
+                    name.casefold() in names
+                    or "\\" in name
+                    or ":" in name
+                    or any(
+                        part in ("", ".", "..") or part.endswith((" ", "."))
+                        for part in name.split("/")
+                    )
+                ):
+                    raise PackageError("Unsafe or duplicate attachment name.")
+                names.add(name.casefold())
+                with src.open(entry) as reader, out.open(name, "w", force_zip64=True) as writer:
+                    shutil.copyfileobj(reader, writer)
+
+
+def _dataset(project, layer, node, folder, sub, step):
+    source = datasets.source_file(layer)
+    if datasets.tile_template(source):
+        base = source.parents[2]
+        files = datasets.tile_files(source)
+    else:
+        base = source.parent
+        files = datasets.files(source, layer.type() == Qgis.LayerType.TiledScene)
+    copies = [(base / f, sub / f) for f in files]
+    extra = _element(node, "extra-datasets")
+    if extra is not None:
+        for index, uri in enumerate(extra.getElementsByTagName("uri")):
+            path = Path(project.pathResolver().readPath(_text(uri)))
+            if not path.is_absolute() or not path.is_file():
+                raise PackageError("Missing or unsupported additional mesh dataset.")
+            dest = sub / f"extra-{index}" / path.name
+            copies.append((path, dest))
+            _set_text(uri, "./" + dest.relative_to(folder).as_posix())
+    for i, (src, dest) in enumerate(copies):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        _copy_file(src, dest, lambda value: step((i + value) / len(copies)))
+    output = sub / source.relative_to(base)
+    uri = datasets.relative_uri(layer, source, "./" + output.relative_to(folder).as_posix())
+    return output, uri, len(copies)
+
+
+def _verify(project, saved, records):
+    with ZipFile(saved) as z:
+        if z.testzip():
+            raise PackageError("Project attachment integrity check failed.")
+    # Avoid opening services while verifying the other layers of a mixed project.
+    external = {r["id"] for r in records if r["action"] == LINK and "plugin" not in r}
+    if external:
+        doc, member = _snapshot(saved)
+        nodes = _nodes(doc)
+        for key in external:
+            node = nodes[key]
+            node.parentNode.removeChild(node)
+        for node in list(doc.getElementsByTagName("layer-tree-layer")):
+            if node.getAttribute("id") in external:
+                node.parentNode.removeChild(node)
+        check = saved.with_name(".check-" + saved.name)
+        _project_copy(saved, member, doc, check)
+        saved = check
+    restored = QgsProject()
+    try:
+        if not restored.read(str(saved)):
+            raise PackageError("Cannot reopen packaged project.")
+        if set(restored.mapLayers()) != set(project.mapLayers()) - external:
+            raise PackageError("Packaged layer IDs changed.")
+        if len(restored.mainAnnotationLayer().items()) != len(
+            project.mainAnnotationLayer().items()
+        ):
+            raise PackageError("Main annotations did not restore.")
+        for row in records:
+            key = row["id"]
+            if key in external or key == project.mainAnnotationLayer().id():
+                continue
+            original, layer = project.mapLayer(key), restored.mapLayer(key)
+            valid = layer.isValid() and layer.type() == original.type()
+            if valid and "file" in row:
+                path = datasets.source_file(layer)
+                valid = (
+                    path is not None and path.resolve() == (saved.parent / row["file"]).resolve()
+                )
+            if valid and "plugin" in row:
+                valid = layer.pluginLayerType() == row["plugin"]
+            if valid and "features" in row:
+                valid = layer.featureCount() == row["features"]
+            if valid and layer.type() == Qgis.LayerType.Mesh:
+                valid = layer.datasetGroupCount() == original.datasetGroupCount()
+            if valid and layer.type() == Qgis.LayerType.PointCloud:
+                valid = layer.dataProvider().pointCount() == original.dataProvider().pointCount()
+            if valid and layer.type() == Qgis.LayerType.Group:
+                valid = [x.id() for x in layer.childLayers()] == [
+                    x.id() for x in original.childLayers() if x.id() not in external
+                ]
+            if valid and layer.type() == Qgis.LayerType.Annotation:
+                valid = len(layer.items()) == len(original.items())
+            if not valid:
+                raise PackageError(row["layer"] + " failed the project restore check.")
+    finally:
+        restored.clear()
+    if external:
+        saved.unlink()
+        return "Local layers checked separately. External links untested."
+    return "Reopened locally and checked layer sources."
 
 
 def _archive(folder, packed, progress):
@@ -380,7 +522,7 @@ def export_project(
             raise PackageError(f"{item.name} · {item.reason}. Review the layer list.")
     doc, member = _snapshot(src)
     nodes = _nodes(doc)
-    if set(nodes) != {i.id for i in items}:
+    if set(nodes) != {i.id for i in items if i.id != project.mainAnnotationLayer().id()}:
         raise PackageError("The project on disk differs from the open layers. Save it again.")
     changes, records = {}, []
     with tempfile.TemporaryDirectory(prefix=".qconsolidate-", dir=parent) as tmp:
@@ -392,16 +534,30 @@ def export_project(
                 progress(int(85 * (i + value) / len(items)), title)
 
             step(0)
-            layer = project.mapLayer(item.id)
+            layer = (
+                project.mainAnnotationLayer()
+                if item.id == project.mainAnnotationLayer().id()
+                else project.mapLayer(item.id)
+            )
             if layer is None or not layer.isValid():
                 raise PackageError(f"{item.name} changed while packaging.")
             row = {"layer": item.name, "id": item.id, "action": item.action, "note": item.reason}
             records.append(row)
-            if item.action == LINK:
+            row["type"] = layer.type().name
+            if layer.type() == Qgis.LayerType.Plugin:
+                row["plugin"] = layer.pluginLayerType()
+            if item.action in (LINK, PROJECT):
                 continue
             sub = folder / "data" / f"{index + 1:03d}_{safe_name(item.name) or 'layer'}"
             sub.mkdir(parents=True)
             try:
+                if item.action == LOCAL:
+                    output, uri, row["files"] = _dataset(
+                        project, layer, nodes[item.id], folder, sub, step
+                    )
+                    changes[item.id] = (uri, layer.providerType())
+                    row["file"] = output.relative_to(folder).as_posix()
+                    continue
                 if item.action in (GPKG, SHP):
                     output, count = _vector(
                         layer, sub / "features", item.action, project.transformContext(), step
@@ -423,11 +579,15 @@ def export_project(
         _project_copy(src, member, doc, saved)
         if set(_nodes(_snapshot(saved)[0])) != set(nodes):
             raise PackageError("The bundled project could not be verified.")
+        progress(87, "Checking restored layers")
+        verification = _verify(project, saved, records)
         (folder / "manifest.json").write_text(
             json.dumps(
                 {
                     "project": saved.name,
                     "qgis": Qgis.QGIS_VERSION,
+                    "verification": verification,
+                    "requires_external": any(r["action"] == LINK for r in records),
                     "layers": records,
                 },
                 ensure_ascii=False,

@@ -4,7 +4,7 @@
 
 Package a QGIS project for another computer. Choose a folder or ZIP, review the layers, and open the resulting QGZ with its local data alongside it.
 
-**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.0.0/qconsolidate3-1.0.0.zip)** · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
+**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.1.0/qconsolidate3-1.1.0.zip)** · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
 
 QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 
@@ -12,12 +12,12 @@ QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 
 *Riverside is a synthetic fieldwork project. We extracted the package into a different directory and reopened it in QGIS 4.4 with the original terrain file unavailable. All seven layers loaded.*
 
-> [!WARNING]
-> **Keep the originals until you have tested the package.** Version 1.0.0 can leave local mesh, vector tile, point cloud and tiled scene layers broken after a move. It also omits the separate attachment ZIP of a plain QGS project. Save a QGZ copy first if you use attachments. [See the test results and workarounds](docs/layer-coverage.md).
+> [!IMPORTANT]
+> **Check the layer plan before going offline.** Version 1.1.0 handles all nine QGIS layer types and reopens local layers before publishing. **Keep linked** means the recipient still needs a service, dataset or plugin. Rebuild older packages from the originals to recover previously omitted files. [See the restore results](docs/layer-coverage.md).
 
 ## Install
 
-1. Download **qconsolidate3-1.0.0.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
+1. Download **qconsolidate3-1.1.0.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
 2. In QGIS, open **Plugins → Manage and Install Plugins → Install from ZIP**. Select the file and install it.
 3. Enable **QConsolidate3**. Click the stacked map icon or choose **Plugins → QConsolidate → Package project**.
 
@@ -25,7 +25,7 @@ If a previous installation used a different plugin folder, disable the old copy 
 
 ## Package your project
 
-1. **Save the project locally.** Use QGZ if the project contains attachments. The dialog offers QGIS's Save action for a new or changed project.
+1. **Save the project locally.** For a plain QGS, keep its companion attachment ZIP beside it. The dialog offers QGIS's Save action for a new or changed project.
 2. **Choose a destination.** Enter a new package name and an existing parent directory. Use **Folder** for a local copy or **ZIP archive** for a single file to send. Existing destinations are refused.
 3. **Choose a vector format.** GeoPackage preserves longer field names and supports tables without geometry. Choose Shapefile only when the receiving application needs it.
 4. **Read the layer plan.** Check the proposed action and coordinate system for each layer. Review filters and unsaved edits before you share the data.
@@ -41,7 +41,9 @@ If a previous installation used a different plugin folder, disable the old copy 
 | **Shapefile** | A set of companion files per layer. Field names over 10 bytes and text over 254 UTF-8 bytes stop the export. Types and numeric precision can change. |
 | **Copy raster** | The local raster plus same-directory companions reported by GDAL. |
 | **GeoTIFF** | A materialized raster snapshot, including supported VRTs. Allow room for the expanded pixels. |
-| **Keep linked** | A saved layer definition. External datasets and services still depend on their sources. Group membership and annotation items can live inside the project itself. |
+| **Copy dataset** | Local meshes with additional datasets, tile archives, XYZ tiles, point clouds and supported 3D scenes with their referenced assets. |
+| **In project** | Group membership, annotation layers and main project annotations. |
+| **Keep linked** | A saved definition requiring an external service, original source or plugin. The manifest identifies required plugin layer types. |
 | **Unavailable** | Export stops. Repair the source in QGIS, save the project and try again. |
 
 **Vector snapshots include pending edits.** A provider subset filter limits the exported rows. Selecting features on the map does not. The exporter leaves the original edit session and its undo history alone. A snapshot can change internal feature IDs, database behavior and provider-specific field types.
@@ -62,7 +64,7 @@ For a linked local file, a relative path can point inside the new folder instead
 |---|---|
 | `Riverside.qgz` | Project with layer IDs, groups, styles, layouts and project relations. |
 | `data/` | Numbered directories for copied layers, including those with duplicate display names. |
-| `manifest.json` | Per-layer actions, notes, relative file paths and vector feature counts. |
+| `manifest.json` | Check `requires_external` and `verification` first. Each layer has an action, type and notes. Copied datasets include a path or tile template. |
 
 Use a second machine or a clean QGIS profile without access to the original data. Check for broken layers, compare row counts, inspect raster values, and open a representative layout. Check joins, labels, auxiliary fields, forms, attachments and anything that uses internal feature IDs. A successful export alone cannot verify these dependencies.
 
@@ -77,7 +79,7 @@ python3 tools/build.py
 QT_QPA_PLATFORM=offscreen QGIS_PREFIX_PATH=/usr python3 tests/test_package.py
 ```
 
-The integration suite loads the built ZIP from a temporary profile. The [manual portability audit](docs/layer-coverage.md#reproduce-the-audit) additionally checks what happens when source files disappear. The two serve different purposes.
+The integration suite loads the built ZIP from a temporary profile. The [automated portability audit](docs/layer-coverage.md#reproduce-the-audit) additionally checks what happens when source files disappear. The two serve different purposes.
 
 The exporter stages data beside the destination, checks datasets and verifies ZIP contents before publication. Leave space for both the staged folder and the archive. POSIX ZIP publication requires hard-link support. Use folder mode if the filesystem lacks it. Large operations run on the QGIS main thread, with cancellation checks between batches.
 

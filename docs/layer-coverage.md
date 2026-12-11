@@ -1,70 +1,44 @@
-# What survives a move?
+# Restore tests for QConsolidate3 1.1.0
 
-[QConsolidate3 1.0.0](https://github.com/danzig666/qconsolidate3/tree/v1.0.0) · [QGIS 4.4.0 source](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/qgis.h#L205-L216) · Linux · 11 December 2026
+The [QGIS 4.4 layer enumeration](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/qgis.h#L205-L216) contains nine types. We tested each on Linux with QGIS 3.40.6 and 4.4.0. Each test extracts a ZIP into a different directory, renames the original source folder and opens the extracted QGZ in a fresh project. The QGIS 4 container had networking disabled.
 
-**A project can open successfully with missing data.** The QGIS layer-type enumeration has nine members. We exercised each in a ZIP export and opened the extracted project in a new directory. Four local file-backed types failed with relative paths. Repeating those cases with absolute paths worked only while the original remained available.
+**If you used 1.0.0**, rebuild from the originals. That version could omit local mesh, vector tile, point cloud and scene files as well as plain QGS attachments. A newer plugin cannot recover files that were never copied.
 
-This is a test of representative layers. QGIS providers, file formats, renderers, external resources and third-party plugins have additional requirements. No single sample establishes coverage of every provider.
+## Results after hiding the original folder
 
-## Results by QGIS layer type
+Each type links to its QGIS implementation. The tests exercise selected providers and formats. Rows marked † ran with both absolute and relative source paths.
 
-The links in the first column point to the source files of the QGIS build used for testing.
-
-| Type | Tested input | Result after hiding the original directory | Recommended action |
-|---|---|---|---|
-| [Vector](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/vector/qgsvectorlayer.cpp#L2467-L2487) | Memory point with attribute 38 | **Copied.** The GeoPackage returned 38. Reopening the original memory definition alone returned no rows. | Check provider filters, generated IDs and data types. The integration suite also checks a filtered GeoPackage, tables and Shapefile. |
-| [Raster](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/raster/qgsrasterlayer.cpp#L2552-L2565) | Single-band GeoTIFF | **Copied.** The restored pixel read 17, matching the source. | Check georeferencing, nodata, bands and sidecars. The separate suite also materializes a VRT. Online XYZ and WMS remain linked. |
-| [Plugin](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/project/qgsproject.cpp#L1923-L1929) | Minimal registered custom layer | **Requires its plugin.** The layer reloaded with the test factory installed, then disappeared after unregistering it. | Install the same plugin and follow its instructions for backing up data. This probe checked registration only. |
-| [Mesh](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/mesh/qgsmeshlayer.cpp#L1952-L1964) | MDAL 2DM | **Invalid.** No mesh file in the package. | Keep the mesh and all [extra datasets](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/mesh/qgsmeshlayer.cpp#L2059-L2071) together. Reconnect and verify dataset groups and time steps. |
-| [Vector tile](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/vectortile/qgsvectortilelayer.cpp#L513-L526) | Local VTPK | **Invalid.** The URL in the provider URI pointed at a missing archive. | Copy the VTPK separately and reconnect the provider. Check styles and sprites. Online tile sources require service access. |
-| [Annotation](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/annotations/qgsannotationlayer.cpp#L397-L425) | Point text item | **Stored in project XML.** One item survived. The separate main annotation test also retained one item. | Verify images, SVGs and linked layers separately. A “Keep linked” label alone does not describe the item storage. |
-| [Point cloud](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/pointcloud/qgspointcloudlayer.cpp#L515-L527) | Local COPC LAZ | **Invalid.** No point data in the package. | Copy the COPC file and reconnect it. For multi-file sources such as EPT, keep the full directory structure. |
-| [Group](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/qgsgrouplayer.cpp#L128-L151) | Composite group with one memory vector | **Stored in project XML.** One child reference resolved. | Inspect every child. A valid group cannot prove that each child has its data. Normal nested layer-tree groups are also covered by the integration suite. |
-| [Tiled scene](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/tiledscene/qgstiledscenelayer.cpp#L461-L474) | Local Cesium tileset.json | **Invalid.** No scene descriptor in the package. | Preserve the descriptor, referenced content and subdirectories. The test checked descriptor resolution, not rendering every tile. |
-
-### Why four local links fail
-
-[QGIS writes the encoded datasource](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/qgsmaplayer.cpp#L794-L809) using the provider's path rules. A relative filename such as `./quad_and_triangle.2dm` is [resolved from the project location](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/qgspathresolver.cpp#L96-L163). QConsolidate3 [skips linked layers](../bundle.py#L395-L410) when building its map of replacement URIs. The unchanged relative filename now points into the extracted package.
-
-| Source project setting | Original files still accessible | Original directory hidden |
+| Layer type | Input | Restored result |
 |---|---|---|
-| Relative paths | 0 of 4 linked file layers valid | 0 of 4 valid |
-| Absolute paths | 4 of 4 valid | 0 of 4 valid |
+| [Vector](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/vector/qgsvectorlayer.cpp#L2467-L2487) | Memory point | The GeoPackage returned attribute 38. Reopening the original memory definition alone returned no rows. |
+| [Raster](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/raster/qgsrasterlayer.cpp#L2552-L2565) | GeoTIFF and raster MBTiles † | Pixel value 17 survived. The tile archive opened from the new location. |
+| [Plugin](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/project/qgsproject.cpp#L1923-L1929) | Registered custom layer | The plugin read its saved “survey marker” value. Removing the factory made the layer disappear. Install the matching plugin before opening the project. |
+| [Mesh](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/mesh/qgsmeshlayer.cpp#L1952-L1964) | MDAL 2DM with external DAT † | Both dataset groups survived. The package contained both files. |
+| [Vector tile](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/vectortile/qgsvectortilelayer.cpp#L513-L526) | VTPK † | The provider opened the relocated archive. |
+| [Annotation](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/annotations/qgsannotationlayer.cpp#L397-L425) | Point text | One item survived in both the regular and main annotation tests. |
+| [Point cloud](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/pointcloud/qgspointcloudlayer.cpp#L515-L527) | COPC LAZ † | The provider returned all 134 points. |
+| [Group](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/qgsgrouplayer.cpp#L128-L151) | Composite with a memory child | One child remained in the group. |
+| [Tiled scene](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/tiledscene/qgstiledscenelayer.cpp#L461-L474) | Cesium tileset † | The scene reopened and its referenced B3DM matched the source byte for byte. The test selects one complete branch because upstream ships only some of the indexed tiles. |
 
-**Workaround.** For a shared network location, absolute paths can preserve access when the same path exists for the recipient. For offline use, copy the complete datasets separately, reconnect the layers in the extracted project and save it. Reopen it again without access to the originals.
+Both the [plain QGS companion archive](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/project/qgsproject.cpp#L3308-L3321) and QGZ test restored the original attachment bytes. Keep `name_attachments.zip` beside `name.qgs` when exporting. A missing companion archive cannot be reconstructed.
 
-### Project attachments
+## What verification covers
 
-We created a text attachment with `QgsProject.createAttachedFile()`, saved the project, confirmed the original marker bytes were readable and looked for the same bytes in the restored project.
+The [exporter](../bundle.py) reopens a staged QGZ, checks layer IDs, validity and local source paths, and compares feature counts, point counts, mesh group counts, group membership and annotation counts where applicable. When remote links are present it uses a temporary project without those links. It checks project archive integrity and reads the final ZIP back before publication.
 
-| Input | QGIS storage | Result |
-|---|---|---|
-| Plain QGS | [Sibling file named project_attachments.zip](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/project/qgsproject.cpp#L3308-L3321) | **Missing.** The plugin [copies the QGD sidecar only](../bundle.py#L309-L328) for a plain QGS. |
-| Compressed QGZ | [Files inside the project archive](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/project/qgsproject.cpp#L4883-L4907) | **Present.** The marker survived extraction and loss of the source directory. |
-
-**Workaround.** Open the original QGS with its sibling attachment archive present. Save a copy as QGZ, reopen it to check the attachments and package that copy. For an existing backup with missing attachments, recover the original attachment archive before discarding anything.
-
-The main annotation layer is [saved outside the project layer list](https://github.com/qgis/QGIS/blob/07cadf6f102c52615dc1e9d66c024da370365889/src/core/project/qgsproject.cpp#L3449-L3457). It can survive even though it has no separate manifest row. Auxiliary QGD files and ordinary file paths in form fields are different storage mechanisms. The attachment probe does not establish that auxiliary joins, photos referenced by path or custom layout resources can be recovered.
-
-## Recommended exporter changes
-
-1. **Make local dependencies explicit.** Distinguish files, services and project-owned XML in [the layer plan](../bundle.py#L64-L103). Use provider URI decoding and encoding. Copy known self-contained archives, gather mesh datasets and scene resources, and refuse a promise of offline coverage for unsupported sources.
-2. **Preserve attachment archives.** For QGS, import validated members of the sibling attachment ZIP into the new QGZ. Guard against duplicate names and collisions with the project and QGD. Compare attachment contents before publication.
-3. **Verify actual restoration.** The current [project check](../bundle.py#L420-L428) compares layer IDs in XML. A matching list can still contain unreadable sources. Validate copied data in an isolated project, check each layer individually and report remaining dependencies. Track missing plugin layers by comparing expected IDs with the layers actually loaded.
-4. **Keep the regression cases separate.** A link that still works on the exporter's machine and an independently restorable copy are distinct outcomes. Test both with source availability controlled.
+- **External services and plugins.** Check `requires_external` in the manifest. WMS, remote XYZ, WFS, ArcGIS FeatureServer and OGC API Features can require access to a server. Plugin layers retain the XML their provider saves. The plugin identifier names the required layer factory. The package does not install code, acquire credentials or archive private plugin storage.
+- **Dataset dependencies.** The [file collector](../datasets.py) follows local 3D Tiles and glTF references, including modern B3DM and GLB, and handles local VPC assets and standard EPT directories. Absolute, remote or out-of-tree scene references, implicit tile templates and unsupported composite or instanced tiles can stop export. Keep the whole dataset together. Unusual provider sidecars need a separate restore test.
+- **Local XYZ.** Only matching numeric paths in a standard `{z}/{x}/{y}.ext` tree are copied. The integration test checks path rewriting and byte transfer. It cannot establish whether the original tile cache covered the desired area.
+- **Data fidelity.** Vectors are snapshots of available rows, including filters. Internal IDs, types, database rules and live query behavior can change. Inspect auxiliary fields, joins, custom symbols, forms, linked photos, layout assets and fonts on the destination machine. Embedded project layers must be made local first.
 
 ## Reproduce the audit
 
-Use a standalone QGIS 4 Python process with GDAL, NumPy and the tested providers installed. The [audit script](../tools/check_portability.py) creates synthetic layers and uses four small files from the pinned QGIS test data. It prints observations, including known failures. Its exit status alone is not a portability verdict.
+Run in a standalone QGIS Python environment with GDAL, NumPy and the tested providers available. The [fixture downloader](../tools/fetch_fixtures.py) verifies SHA-256 hashes of pinned QGIS test files. The [audit](../tools/check_portability.py) exits with an error on unexpected restore results.
 
 ```sh
 fixtures=$(mktemp -d)
-base=https://raw.githubusercontent.com/qgis/QGIS/07cadf6f102c52615dc1e9d66c024da370365889/tests/testdata
-for file in mesh/quad_and_triangle.2dm testvtpk.vtpk point_clouds/copc/rgb.copc.laz tiled_scene/tileset.json
-do
-  curl -fsSL "$base/$file" -o "$fixtures/${file##*/}" || exit 1
-done
+python3 tools/fetch_fixtures.py "$fixtures"
 QT_QPA_PLATFORM=offscreen QGIS_PREFIX_PATH=/usr python3 tools/check_portability.py "$fixtures"
 ```
 
-The script uses temporary copies, moves the source directory out of reach, and opens the extracted QGZ again. Missing-mesh diagnostics are expected on version 1.0.0. The plugin's standard release tests cover additional vector, raster and GUI cases. [Return to the README](../README.md).
+[Installation and package walkthrough](../README.md)

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v1.1.0
+
+- Fixed broken local mesh, vector tile, point cloud and tiled scene paths for projects saved with relative or absolute paths.
+- Included additional mesh datasets, local MBTiles, XYZ tile folders and referenced 3D scene assets.
+- Preserved plain QGS attachment archives and rejected unsafe or conflicting archive entries.
+- Preserved groups and annotations without a linked-layer warning, including annotation-only projects.
+- Saved virtual vector results as local snapshots and recorded required plugin types and external dependencies in the manifest.
+- Reopened staged local layers and checked their paths before publishing a package.
+- Added automated restore tests for all nine QGIS layer types with original source folders hidden.
 - Added a screenshot walkthrough and a restore checklist to the README.
 - Documented [backup limits for all nine QGIS layer types](https://github.com/danzig666/qconsolidate3/blob/master/docs/layer-coverage.md) and added a repeatable portability check.
 
@@ -15,7 +24,7 @@
 - Added explicit confirmation for linked services and a JSON manifest describing each layer.
 - Staged and verified exports before publishing them to a new folder or ZIP.
 
-**Known limits.** Local mesh, vector tile, point cloud and tiled scene files can be missing after relocation. Plain QGS attachment archives are omitted. See the [restore tests and workarounds](https://github.com/danzig666/qconsolidate3/blob/master/docs/layer-coverage.md).
+**Known limits.** Local mesh, vector tile, point cloud and tiled scene files can be missing after relocation. Plain QGS attachment archives are omitted. Rebuild from the originals using version 1.1.0 or later.
 
 ## v0.2.0
 

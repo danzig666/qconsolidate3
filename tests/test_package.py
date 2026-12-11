@@ -252,6 +252,101 @@ class ExportTests(unittest.TestCase):
         data = json.loads((out / "manifest.json").read_text())
         self.assertEqual(data["layers"][0]["features"], 1)
 
+    def test_only_main_annotation(self):
+        from qgis.core import QgsAnnotationPointTextItem, QgsPointXY
+
+        self.p.mainAnnotationLayer().addItem(QgsAnnotationPointTextItem("Survey", QgsPointXY(1, 2)))
+        self.save()
+        out = self.export()
+        self.assertEqual(len(self.reopen(out).mainAnnotationLayer().items()), 1)
+
+    def test_plain_attachments(self):
+        self.vector()
+        Path(self.p.createAttachedFile("field.txt")).write_bytes(b"sample")
+        self.save(".qgs")
+        out = self.export()
+        restored = self.reopen(out)
+        self.assertIn(b"sample", [Path(path).read_bytes() for path in restored.attachedFiles()])
+
+    def test_attachment_collisions(self):
+        self.vector()
+        self.save(".qgs")
+        for names in [
+            ("../unsafe",),
+            ("photo", "PHOTO"),
+            ("Travel.qgs",),
+            ("travel.qgd",),
+            ("C:/bad",),
+        ]:
+            with ZipFile(self.d / "source_attachments.zip", "w") as archive:
+                for name in names:
+                    archive.writestr(name, "data")
+            with self.assertRaises(b.PackageError):
+                self.export()
+            self.assertFalse((self.d / "Travel").exists())
+
+    def test_scene_dependencies(self):
+        root = self.d / "city"
+        sub = root / "tiles"
+        sub.mkdir(parents=True)
+        index = root / "tileset.json"
+        index.write_text('{"content":{"uri":"tiles/sub.json"}}')
+        (sub / "sub.json").write_text('{"content":{"url":"building.gltf"}}')
+        (sub / "building.gltf").write_text(
+            '{"buffers":[{"uri":"../model%201.bin"},{"uri":"data:image/png;base64,abc"}]}'
+        )
+        (root / "model 1.bin").write_bytes(b"data")
+        (root / "unrelated.txt").write_text("private")
+        self.assertEqual(
+            {f.as_posix() for f in b.datasets.files(index, True)},
+            {"tileset.json", "tiles/sub.json", "tiles/building.gltf", "model 1.bin"},
+        )
+        (self.d / "other").write_text("outside")
+        for uri in ("missing.bin", "../other", "https://example.invalid/tile", "{level}.b3dm"):
+            index.write_text(json.dumps({"content": {"uri": uri}}))
+            with self.assertRaises(ValueError):
+                b.datasets.files(index, True)
+
+    def test_local_xyz_tiles(self):
+        from qgis.core import QgsVectorTileLayer
+
+        tiles = self.d / "tiles"
+        (tiles / "0/0").mkdir(parents=True)
+        for ext in ("png", "pbf"):
+            (tiles / f"0/0/0.{ext}").write_bytes(b"tile marker")
+            uri = "type=xyz&url=" + tiles.as_uri() + "/{z}/{x}/{y}." + ext + "&zmin=0&zmax=2"
+            layer = (
+                QgsRasterLayer(uri, "My tiles", "wms")
+                if ext == "png"
+                else QgsVectorTileLayer(uri, "My tiles")
+            )
+            self.assertTrue(layer.isValid())
+            self.p.addMapLayer(layer)
+        (tiles / "0/0/private.png").write_bytes(b"private")
+        self.save()
+        out = self.export()
+        tiles.rename(self.d / "unavailable")
+        self.assertEqual(len(list((out / "data").rglob("0.png"))), 1)
+        self.assertEqual(len(list((out / "data").rglob("0.pbf"))), 1)
+        self.assertFalse(list(out.rglob("private.png")))
+        restored = QgsProject()
+        self.addCleanup(restored.clear)
+        self.assertTrue(restored.read(str(out / "Travel.qgz")))
+        for layer in restored.mapLayers().values():
+            template = b.datasets.source_file(layer)
+            self.assertEqual(
+                (template.parents[2] / "0" / "0" / ("0" + template.suffix)).read_bytes(),
+                b"tile marker",
+            )
+
+    def test_wrong_path_prevents_publication(self):
+        self.vector()
+        self.save()
+        with patch.object(b.datasets, "source_file", return_value=self.src):
+            with self.assertRaisesRegex(b.PackageError, "restore check"):
+                self.export()
+        self.assertFalse((self.d / "Travel").exists())
+
     def test_invalid_layer(self):
         self.p.addMapLayer(QgsVectorLayer(str(self.d / "missing.shp"), "Missing", "ogr"))
         self.save()
@@ -302,6 +397,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(p.mapLayer(layer.id()).providerType(), "wms")
         report = (out / "manifest.json").read_text()
         self.assertIn(b.LINK, report)
+        self.assertTrue(json.loads(report)["requires_external"])
         self.assertNotIn("example.invalid", report)
 
     def test_attribute_table(self):
