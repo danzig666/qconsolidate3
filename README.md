@@ -1,62 +1,87 @@
-<img src="icons/qconsolidate.svg" width="72" alt="QConsolidate map layers and location pin">
+<img src="icons/qconsolidate.svg" width="72" alt="QConsolidate">
 
 # QConsolidate3
 
-Take a QGIS project to another machine. Create a folder or ZIP with a QGZ project, local copies of its datasets and a manifest of what was copied or left linked.
+Package a QGIS project for another computer. Choose a folder or ZIP, review the layers, and open the resulting QGZ with its local data alongside it.
 
-[Download the latest plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/latest) · [Report an issue](https://github.com/danzig666/qconsolidate3/issues)
+**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.0.0/qconsolidate3-1.0.0.zip)** · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
 
-![QConsolidate package planner in QGIS 4](docs/package.png)
+QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
+
+![QGIS 4 showing seven restored Riverside layers, including the survey route and sample sites](docs/restored.png)
+
+*Riverside is a synthetic fieldwork project. We extracted the package into a different directory and reopened it in QGIS 4.4 with the original terrain file unavailable. All seven layers loaded.*
+
+> [!WARNING]
+> **Keep the originals until you have tested the package.** Version 1.0.0 can leave local mesh, vector tile, point cloud and tiled scene layers broken after a move. It also omits the separate attachment ZIP of a plain QGS project. Save a QGZ copy first if you use attachments. [See the test results and workarounds](docs/layer-coverage.md).
 
 ## Install
 
-Use QGIS 3.40 or newer, including QGIS 4 with Qt 6. Download the **qconsolidate3-1.0.0.zip** release asset. GitHub's automatic source archives have a different folder structure.
+1. Download **qconsolidate3-1.0.0.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
+2. In QGIS, open **Plugins → Manage and Install Plugins → Install from ZIP**. Select the file and install it.
+3. Enable **QConsolidate3**. Click the stacked map icon or choose **Plugins → QConsolidate → Package project**.
 
-1. In QGIS, choose **Plugins → Manage and Install Plugins → Install from ZIP**.
-2. Select the downloaded ZIP, install it and enable **QConsolidate3**.
-3. Click the stacked map icon or choose **Plugins → QConsolidate → Package project**.
+If a previous installation used a different plugin folder, disable the old copy to avoid duplicate buttons.
 
-An older installation under a different directory name can leave a second toolbar button. Disable the old copy before enabling this one.
+## Package your project
 
-## Build a package
+1. **Save the project locally.** Use QGZ if the project contains attachments. The dialog offers QGIS's Save action for a new or changed project.
+2. **Choose a destination.** Enter a new package name and an existing parent directory. Use **Folder** for a local copy or **ZIP archive** for a single file to send. Existing destinations are refused.
+3. **Choose a vector format.** GeoPackage preserves longer field names and supports tables without geometry. Choose Shapefile only when the receiving application needs it.
+4. **Read the layer plan.** Check the proposed action and coordinate system for each layer. Review filters and unsaved edits before you share the data.
+5. Click **Create package**. When it finishes, choose **Show in folder**.
 
-1. Save your project as a local QGS or QGZ. The dialog offers QGIS's own Save action when necessary. This captures your project structure, layouts, styles and layer IDs. The export itself never saves the open project.
-2. Pick a new name, an existing parent directory and either **Folder** or **ZIP archive**. Choose **GeoPackage** for the best field and geometry support. Use **Shapefile** only for compatibility.
-3. Review the layer plan. Vector snapshots include pending edits and only the rows visible through a provider subset filter. A selection does not restrict the export. Check the linked-layer notice if a service or live query must stay connected.
-4. Choose **Create package**. To use a ZIP, extract the entire archive first. Keep the QGZ, data directory and manifest together when moving them.
+<img src="docs/package.png" width="734" alt="Package project dialog with six vector layers set to GeoPackage and a terrain model set to Copy raster">
 
-### What gets copied
+### What goes into the package?
 
-| Input | Result |
+| Layer plan action | What the recipient gets |
 |---|---|
-| Local, memory and supported database vectors | One dataset per layer. GeoPackage uses a separate generated key so an existing fid remains an ordinary attribute. |
-| Non-spatial tables | GeoPackage table. The original layer ID is retained for project relations. |
-| Common local GDAL rasters | Original raster plus same-directory companions reported by GDAL. |
-| VRTs and other supported GDAL datasets | A materialized GeoTIFF of the selected raster. Check available disk space first. |
-| Online basemaps, live queries and other linked layers | Original project references, with explicit confirmation. They still depend on their services or source files. |
-| Project attachments and auxiliary storage | QGZ members are carried over, including the project auxiliary database. |
+| **GeoPackage** | One dataset per vector layer or table. A separate generated key preserves existing `fid` attribute values. |
+| **Shapefile** | A set of companion files per layer. Field names over 10 bytes and text over 254 UTF-8 bytes stop the export. Types and numeric precision can change. |
+| **Copy raster** | The local raster plus same-directory companions reported by GDAL. |
+| **GeoTIFF** | A materialized raster snapshot, including supported VRTs. Allow room for the expanded pixels. |
+| **Keep linked** | A saved layer definition. External datasets and services still depend on their sources. Group membership and annotation items can live inside the project itself. |
+| **Unavailable** | Export stops. Repair the source in QGIS, save the project and try again. |
 
-Each dataset has a numbered directory. Duplicate display names cannot overwrite one another. The project keeps its original layer IDs and group structure. The manifest lists actions, relative output files and vector row counts without recording source connection strings.
+**Vector snapshots include pending edits.** A provider subset filter limits the exported rows. Selecting features on the map does not. The exporter leaves the original edit session and its undo history alone. A snapshot can change internal feature IDs, database behavior and provider-specific field types.
 
-### Safety and limits
+### When the dialog asks about links
 
-- The exporter reads live features into new files. It does not delete fields, start editing, commit, or roll back your source layers. QGIS objects stay on the main thread. Large exports can occupy the interface. Cancellation is checked between batches and during raster and ZIP operations.
-- Outputs are staged beside the destination, checked and then published. Existing targets are refused. ZIP mode needs room for both the staged folder and archive. On POSIX, the destination filesystem must support hard links for ZIP publication. Use folder mode if it does not.
-- Invalid layers and embedded project layers need attention before export. Linked local dependencies can still refer to the original location. Check external fonts, SVGs, forms, plugins, layouts, relative paths and other project resources on the receiving computer.
-- A package is a snapshot. Database behavior, triggers, provider-specific data types, generated feature IDs and styles that depend on internal feature IDs may change. Check joins and auxiliary data keyed to those IDs. Shapefile has additional width, date, numeric precision and encoding restrictions. Overlong names and text are rejected.
-- Review a copy before sharing. Project XML, attachments, macros and linked URIs may contain private information or credentials. The plugin does not sanitize projects.
-- Project files must be saved locally. Avoid changing the project or underlying datasets from another application while an export is running.
+In this example, **Reference tiles** uses a service. Confirm the checkbox only if the recipient will have access. The ZIP does not include the service's tiles. For offline fieldwork, prepare a suitable local dataset first, subject to the provider's terms.
+
+<img src="docs/linked.png" width="630" alt="QGIS linked-layer warning with one reference tile service and Create package disabled pending confirmation">
+
+For a linked local file, a relative path can point inside the new folder instead of back to the original. An absolute path only works while that same location is accessible. See [all nine layer types](docs/layer-coverage.md) before relying on a package as a backup.
+
+## Open and verify the copy
+
+**Extract the entire project ZIP** before opening its QGZ. For folder output, move the whole folder. Keep these items together.
+
+| Item | Purpose |
+|---|---|
+| `Riverside.qgz` | Project with layer IDs, groups, styles, layouts and project relations. |
+| `data/` | Numbered directories for copied layers, including those with duplicate display names. |
+| `manifest.json` | Per-layer actions, notes, relative file paths and vector feature counts. |
+
+Use a second machine or a clean QGIS profile without access to the original data. Check for broken layers, compare row counts, inspect raster values, and open a representative layout. Check joins, labels, auxiliary fields, forms, attachments and anything that uses internal feature IDs. A successful export alone cannot verify these dependencies.
+
+Before sharing, review connection strings, attachments, macros and private attributes. The manifest omits source URIs, but the project can still contain sensitive information. Fonts, SVGs, forms, layout assets, third-party plugins and embedded projects need separate attention.
 
 ## Development
 
-Build with stock Python 3 and run the integration suite in the Python environment shipped with QGIS.
+Build the installable ZIP with Python 3. Run the tests with QGIS's Python environment. The example uses a Linux installation under `/usr`.
 
 ```sh
 python3 tools/build.py
 QT_QPA_PLATFORM=offscreen QGIS_PREFIX_PATH=/usr python3 tests/test_package.py
 ```
 
-On Windows use the QGIS Python launcher and set QGIS_PREFIX_PATH to the QGIS application directory. The test script extracts the built ZIP into a temporary profile. It exercises real providers, relocation, nested groups, relations, GeoPackage keys, Shapefile sidecars, linked layers, raster conversion, cancellation, failure cleanup and the dialog.
+The integration suite loads the built ZIP from a temporary profile. The [manual portability audit](docs/layer-coverage.md#reproduce-the-audit) additionally checks what happens when source files disappear. The two serve different purposes.
+
+The exporter stages data beside the destination, checks datasets and verifies ZIP contents before publication. Leave space for both the staged folder and the archive. POSIX ZIP publication requires hard-link support. Use folder mode if the filesystem lacks it. Large operations run on the QGIS main thread, with cancellation checks between batches.
+
+[Report an issue](https://github.com/danzig666/qconsolidate3/issues) with your QGIS version, provider, export format and a minimal project without sensitive data.
 
 ## Credits and license
 
