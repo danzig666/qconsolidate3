@@ -1,0 +1,23 @@
+name: Packaged plugin
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - qgis/qgis:3.44.15-noble@sha256:907fb2cc44adc47a8eba64316c345f0675c226d11cddea47b16ef03097caea7e
+          - qgis/qgis:4.4.0@sha256:22a532ca665d2d9d42ffd94d5bf008cba744379d73fba958908986dd3dfb0d20
+    container:
+      image: ${{ matrix.image }}
+    env:
+      QGIS_PREFIX_PATH: /usr
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 tools/build.py
+      - run: python3 tests/test_package.py
