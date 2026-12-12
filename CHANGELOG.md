@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v1.2.0
+
+- Captured field and expression results for current atlas pictures, HTML URLs and inline images.
+- Embedded local HTML pages, stylesheets, nested images and media with optional downloads for public HTTPS resources.
+- Added layout font collection and a button to load trusted bundled fonts for the current QGIS session.
+- Copied 3D models, OBJ materials, glTF buffers, skybox faces and material textures.
+- Added manifest counts, dependency warnings, refreshed screenshots and an [offline layout guide](https://github.com/danzig666/qconsolidate3/blob/v1.2.0/docs/layout-files.md).
+- Added eight regression tests covering layout restoration and resource handling.
+
 ## v1.1.1
 
 - Packaged local layout pictures, SVG line endpoints and static marker and fill files in a dedicated `layouts/` directory.

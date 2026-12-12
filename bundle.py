@@ -347,6 +347,11 @@ def _widget_sources(doc, changes):
 
 def _patch(doc, nodes, changes):
     _widget_sources(doc, changes)
+    for atlas in doc.getElementsByTagName("Atlas"):
+        change = changes.get(atlas.getAttribute("coverageLayer"))
+        if change:
+            atlas.setAttribute("coverageLayerSource", change[0])
+            atlas.setAttribute("coverageLayerProvider", change[1])
     for key, (uri, provider) in changes.items():
         node = nodes[key]
         _set_text(_element(node, "datasource"), uri)
@@ -545,6 +550,8 @@ def export_project(
     allow_links=False,
     progress=lambda value, message: None,
     layout_warnings=None,
+    include_fonts=True,
+    download_web=False,
 ):
     """Publish exactly one new folder or archive, never merge into prior output."""
     src = project_file(project)
@@ -618,16 +625,20 @@ def export_project(
         progress(86, "Writing project")
         _patch(doc, nodes, changes)
         try:
-            assets, warnings = layout_assets.collect(
+            resources = layout_assets.collect(
                 doc,
                 project,
                 folder,
                 lambda src, dst: _copy_file(
                     src, dst, lambda _: progress(86, "Copying layout assets")
                 ),
+                download_web,
+                include_fonts,
+                lambda: progress(86, "Resolving layout dependencies"),
             )
         except ValueError as exc:
             raise PackageError(str(exc)) from exc
+        warnings = resources["layout_warnings"]
         if layout_warnings is not None:
             layout_warnings.extend(warnings)
         saved = folder / (name + ".qgz")
@@ -642,8 +653,7 @@ def export_project(
                     "project": saved.name,
                     "qgis": Qgis.QGIS_VERSION,
                     "verification": verification,
-                    "layout_files": assets,
-                    "layout_warnings": warnings,
+                    **resources,
                     "requires_external": bool(warnings)
                     or any(r["action"] == LINK for r in records),
                     "layers": records,

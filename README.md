@@ -4,7 +4,7 @@
 
 Package a QGIS project for another computer. Choose a folder or ZIP, review the layers, and open the resulting QGZ with its local data alongside it.
 
-**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.1.1/qconsolidate3-1.1.1.zip)** · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
+**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.2.0/qconsolidate3-1.2.0.zip)** · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
 
 QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 
@@ -13,11 +13,11 @@ QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 *Riverside is a synthetic fieldwork project. We extracted the package into a different directory and reopened it in QGIS 4.4 with the original terrain file unavailable. All seven layers loaded.*
 
 > [!IMPORTANT]
-> **Check the layer plan before going offline.** Version 1.1.1 handles all nine QGIS layer types and reopens local layers before publishing. **Keep linked** means the recipient still needs a service, dataset or plugin. Rebuild older packages from the originals to recover previously omitted files. [See the restore results](docs/layer-coverage.md).
+> **Check the layer plan before going offline.** Version 1.2.0 handles all nine QGIS layer types and reopens local layers before publishing. **Keep linked** means the recipient still needs a service, dataset or plugin. Rebuild older packages from the originals to recover previously omitted files. [See the restore results](docs/layer-coverage.md).
 
 ## Install
 
-1. Download **qconsolidate3-1.1.1.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
+1. Download **qconsolidate3-1.2.0.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
 2. In QGIS, open **Plugins → Manage and Install Plugins → Install from ZIP**. Select the file and install it.
 3. Enable **QConsolidate3**. Click the stacked map icon or choose **Plugins → QConsolidate → Package project**.
 
@@ -29,9 +29,25 @@ If a previous installation used a different plugin folder, disable the old copy 
 2. **Choose a destination.** Enter a new package name and an existing parent directory. Use **Folder** for a local copy or **ZIP archive** for a single file to send. Existing destinations are refused.
 3. **Choose a vector format.** GeoPackage preserves longer field names and supports tables without geometry. Choose Shapefile only when the receiving application needs it.
 4. **Read the layer plan.** Check the proposed action and coordinate system for each layer. Review filters and unsaved edits before you share the data.
-5. Click **Create package**. When it finishes, choose **Show in folder**.
+5. **Choose layout options.** Leave **Include local layout fonts** checked if you can redistribute the fonts. Enable **Download public HTTPS layout assets** only for trusted projects. The downloader sends the requested URLs to remote servers and can use your system proxy.
+6. Click **Create package**. When it finishes, choose **Show in folder**.
 
 <img src="docs/package.png" width="734" alt="Package project dialog with six vector layers set to GeoPackage and a terrain model set to Copy raster">
+
+### Take a print layout offline
+
+Version 1.2.0 checks the current layout and atlas features for files. A field that chooses a different photo on each atlas page can now travel with the project. Test the extracted copy with the original photos unavailable.
+
+| Resource | What travels with the project |
+|---|---|
+| Data-defined pictures and HTML | The current results of fields and expressions, with a lookup in the exported project. New or changed values can still use the original expression. |
+| HTML labels and frames | Local pages, images, nested CSS, web fonts and supported media embedded in the QGZ. Public HTTPS downloads are optional. |
+| Fonts | Matching local font files in `fonts/`. The recipient can load them for the current QGIS session. |
+| 3D assets | Skybox images, material textures, local models and supported sidecars, including OBJ materials and glTF buffers. |
+
+**Restore fonts from a trusted package.** Open the extracted QGZ, choose **Plugins → QConsolidate → Package project**, click **Load bundled fonts for this session**, then close the dialog and reopen the QGZ. No system installation is required. Check font licenses before sharing.
+
+Review `layout_warnings` in `manifest.json`. Check the first and last atlas pages, missing fonts, HTML output and 3D textures before discarding any original. Live websites, future expression results, scripts and provider-specific assets can still require external access. [Layout file coverage and tests](docs/layout-files.md)
 
 ### What goes into the package?
 
@@ -64,12 +80,13 @@ For a linked local file, a relative path can point inside the new folder instead
 |---|---|
 | `Riverside.qgz` | Project with layer IDs, groups, styles, layouts and project relations. |
 | `data/` | Numbered directories for copied layers, including those with duplicate display names. |
-| `layouts/` | [Local layout pictures, SVG endpoints and symbol assets](docs/layout-files.md), when present. |
+| `layouts/` | Local pictures, symbols, models and their dependent files. |
+| `fonts/` | Font files found and verified during packaging, when enabled. |
 | `manifest.json` | Check `requires_external`, `layout_warnings` and `verification` first. Each layer has an action, type and notes. Copied datasets include a path or tile template. |
 
 Use a second machine or a clean QGIS profile without access to the original data. Check for broken layers, compare row counts, inspect raster values, and open a representative layout. Check joins, labels, auxiliary fields, forms, attachments and anything that uses internal feature IDs. A successful export alone cannot verify these dependencies.
 
-Before sharing, review connection strings, attachments, macros and private attributes. The manifest omits source URIs, but the project can still contain sensitive information. Fonts, layer style assets, forms, dynamic layout content, third-party plugins and embedded projects need separate attention.
+Before sharing, review connection strings, attachments, macros and private attributes. The manifest omits source URIs, but the project can still contain sensitive information. Review packaged font rights, expression text, URLs, external layer styles, forms, third-party plugins and embedded projects.
 
 ## Development
 
@@ -88,9 +105,9 @@ The exporter stages data beside the destination, checks datasets and verifies ZI
 
 ### Preparing a release
 
-Record user-visible changes as short bullets under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Before tagging, move them under a heading matching the tag exactly, such as `## v1.1.1`. Keep one change per line beginning with `- `. Preview the GitHub release text with `python3 tools/release_notes.py v1.1.1`.
+Record user-visible changes as short bullets under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Before tagging, move them under a heading matching the tag exactly, such as `## v1.2.0`. Keep one change per line beginning with `- `. Preview the GitHub release text with `python3 tools/release_notes.py v1.2.0`.
 
-Update the metadata version, build and test the ZIP, then commit its checksum in `releases/v1.1.1.sha256`. The tag workflow verifies the package and publishes only the matching changelog section with installation instructions. Missing, duplicate or bullet-free entries stop publication.
+Update the metadata version, build and test the ZIP, then commit its checksum in `releases/v1.2.0.sha256`. The tag workflow verifies the package and publishes only the matching changelog section with installation instructions. Missing, duplicate or bullet-free entries stop publication.
 
 ## Credits and license
 

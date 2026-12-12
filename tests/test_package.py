@@ -465,6 +465,312 @@ class ExportTests(unittest.TestCase):
         with ZipFile(out) as z:
             self.assertTrue(any(f.endswith("elevation.tif.aux.xml") for f in z.namelist()))
 
+    def layout(self):
+        from qgis.core import QgsPrintLayout
+
+        layout = QgsPrintLayout(self.p)
+        layout.initializeDefaults()
+        layout.setName("Offline")
+        self.p.layoutManager().addLayout(layout)
+        return layout
+
+    def png(self, path, color=0xFF334455):
+        from qgis.PyQt.QtGui import QImage
+
+        image = QImage(16, 16, QImage.Format.Format_RGB32)
+        image.fill(color)
+        self.assertTrue(image.save(str(path)))
+        return path.read_bytes()
+
+    def test_dynamic_atlas_picture(self):
+        from qgis.core import QgsLayoutItemPicture, QgsProperty, QgsLayoutObject
+
+        layout = self.layout()
+        coverage = self.vector(schema="field=image:string", rows=(("one.png",), ("two.png",)))
+        layout.atlas().setCoverageLayer(coverage)
+        layout.atlas().setEnabled(True)
+        expected = {}
+        for i, name in enumerate(("one.png", "two.png")):
+            expected[name] = self.png(self.d / name, 0xFF123456 + i)
+        key = QgsLayoutObject.DataDefinedProperty.PictureSource
+        for prop in (
+            QgsProperty.fromExpression("""concat(@project_folder, '/', "image")"""),
+            QgsProperty.fromField("image"),
+        ):
+            pic = QgsLayoutItemPicture(layout)
+            layout.addLayoutItem(pic)
+            pic.dataDefinedProperties().setProperty(key, prop)
+        self.save()
+        out = self.export(archive=True)
+        for name in expected:
+            (self.d / name).unlink()
+        restored = self.reopen(out)
+        layout = restored.layoutManager().layoutByName("Offline")
+        atlas = layout.atlas()
+        self.assertTrue(atlas.beginRender())
+        try:
+            self.assertEqual(atlas.count(), 2)
+            for i in range(2):
+                self.assertTrue(atlas.seekTo(i))
+                name = layout.reportContext().feature()["image"]
+                pics = [x for x in layout.items() if isinstance(x, QgsLayoutItemPicture)]
+                self.assertEqual(len(pics), 2)
+                for pic in pics:
+                    result = (
+                        pic.dataDefinedProperties()
+                        .property(key)
+                        .valueAsString(pic.createExpressionContext())[0]
+                    )
+                    self.assertEqual(Path(result).read_bytes(), expected[name])
+        finally:
+            atlas.endRender()
+        report = json.loads((self.d / "moved elsewhere" / "manifest.json").read_text())
+        self.assertEqual(report["dynamic_sources"], 4)
+        self.assertFalse(report["layout_warnings"])
+
+    def test_html_and_fonts(self):
+        from qgis.core import QgsLayoutItemHtml, QgsLayoutFrame, QgsLayoutItemLabel, QgsTextFormat
+        from qgis.PyQt.QtGui import QFont
+        from qgis.PyQt.QtCore import QUrl
+        from qconsolidate3 import layout_fonts
+        from base64 import b64encode, b64decode
+        import re
+
+        self.vector()
+        layout = self.layout()
+        web = self.d / "web"
+        web.mkdir()
+        image = self.png(web / "logo.png")
+        (web / "style.css").write_text("body{background-image:url('logo.png')}")
+        page = web / "page.html"
+        page.write_text('<link rel="stylesheet" href="style.css"><img src="logo.png">')
+        html = QgsLayoutItemHtml(layout)
+        frame = QgsLayoutFrame(layout, html)
+        html.addFrame(frame)
+        html.setUrl(QUrl.fromLocalFile(str(page)))
+        label = QgsLayoutItemLabel(layout)
+        label.setMode(QgsLayoutItemLabel.Mode.ModeHtml)
+        label.setText('<img src="web/logo.png">')
+        fmt = QgsTextFormat()
+        fmt.setFont(QFont("DejaVu Serif", 12))
+        label.setTextFormat(fmt)
+        layout.addLayoutItem(label)
+        self.save()
+        out = self.export(archive=True)
+        web.rename(self.d / "offline")
+        restored = self.reopen(out)
+        layout = restored.layoutManager().layoutByName("Offline")
+        text = next(x for x in layout.items() if isinstance(x, QgsLayoutItemLabel)).text()
+        self.assertIn(b64encode(image).decode(), text)
+        html = next(f for f in layout.multiFrames() if isinstance(f, QgsLayoutItemHtml))
+        self.assertEqual(html.contentMode(), QgsLayoutItemHtml.ContentMode.ManualHtml)
+        self.assertIn(b64encode(image).decode(), html.html())
+        css = re.search('data:text/css;base64,([^"]+)', html.html()).group(1)
+        self.assertIn(b64encode(image), b64decode(css))
+        report = json.loads((self.d / "moved elsewhere" / "manifest.json").read_text())
+        self.assertFalse(report["layout_warnings"])
+        self.assertEqual(report["fonts"][0]["family"], "DejaVu Serif")
+        fonts = layout_fonts.packaged_fonts(restored)
+        self.assertEqual(len(fonts), 1)
+        self.assertEqual(layout_fonts.load(fonts), [])
+
+    def test_web_assets_opt_in_and_nested(self):
+        from qconsolidate3 import web_assets
+        from base64 import b64encode, b64decode
+        import re
+
+        warnings = set()
+        page = "https://example.invalid/page.html"
+        png = self.png(self.d / "web.png")
+
+        def serve(url):
+            return {
+                "https://example.invalid/main.css": (b'@import "nested/style.css"', "text/css"),
+                "https://example.invalid/nested/style.css": (
+                    b"div{background:url(../image.png)}",
+                    "text/css",
+                ),
+                "https://example.invalid/image.png": (png, "image/png"),
+            }[url]
+
+        html = (
+            '<a href="other">keep</a><link rel="stylesheet" href="main.css"><img src="image.png">'
+        )
+        with patch.object(web_assets, "download", side_effect=serve) as request:
+            web = web_assets.Web(self.d, warnings, False, lambda: None)
+            self.assertEqual(web.html(html, page), html)
+            self.assertTrue(warnings)
+            request.assert_not_called()
+            warnings.clear()
+            web = web_assets.Web(self.d, warnings, True, lambda: None)
+            result = web.html(html, page)
+            self.assertIn('href="other"', result)
+            self.assertIn(b64encode(png).decode(), result)
+            css = b64decode(re.search('data:text/css;base64,([^"]+)', result).group(1))
+            nested = b64decode(re.search(b'data:text/css;base64,([^"]+)', css).group(1))
+            self.assertIn(b64encode(png), nested)
+            self.assertEqual(request.call_count, 3)
+            self.assertFalse(warnings)
+            self.assertNotIn(
+                "base64", web.html('<img src="' + (self.d / "web.png").as_uri() + '">', page)
+            )
+            self.assertTrue(warnings)
+
+    def test_web_assets_inline_atlas(self):
+        from qgis.core import QgsLayoutItemLabel
+        from base64 import b64encode
+
+        layout = self.layout()
+        coverage = self.vector(schema="field=image:string", rows=(("one.png",), ("two.png",)))
+        layout.atlas().setCoverageLayer(coverage)
+        layout.atlas().setEnabled(True)
+        label = QgsLayoutItemLabel(layout)
+        layout.addLayoutItem(label)
+        label.setMode(QgsLayoutItemLabel.Mode.ModeHtml)
+        label.setText("""<img src='[% "image" %]'>""")
+        expected = {
+            name: self.png(self.d / name, 0xFF123456 + i)
+            for i, name in enumerate(("one.png", "two.png"))
+        }
+        self.save()
+        out = self.export()
+        for name in expected:
+            (self.d / name).unlink()
+        restored = self.reopen(out)
+        layout = restored.layoutManager().layoutByName("Offline")
+        label = next(i for i in layout.items() if isinstance(i, QgsLayoutItemLabel))
+        atlas = layout.atlas()
+        self.assertTrue(atlas.beginRender())
+        try:
+            for i in range(2):
+                self.assertTrue(atlas.seekTo(i))
+                key = layout.reportContext().feature()["image"]
+                self.assertIn(b64encode(expected[key]).decode(), label.currentText())
+        finally:
+            atlas.endRender()
+
+    def test_web_assets_dynamic_url(self):
+        from qgis.core import QgsLayoutItemHtml, QgsLayoutFrame, QgsProperty, QgsLayoutObject
+        from base64 import b64decode
+
+        self.vector()
+        layout = self.layout()
+        page = self.d / "dynamic.html"
+        page.write_text("<h1>Local page</h1>")
+        html = QgsLayoutItemHtml(layout)
+        html.addFrame(QgsLayoutFrame(layout, html))
+        key = QgsLayoutObject.DataDefinedProperty.SourceUrl
+        html.dataDefinedProperties().setProperty(
+            key, QgsProperty.fromExpression("'" + page.as_uri() + "'")
+        )
+        self.save()
+        out = self.export()
+        page.unlink()
+        restored = self.reopen(out)
+        target = restored.layoutManager().layoutByName("Offline")
+        html = next(f for f in target.multiFrames() if isinstance(f, QgsLayoutItemHtml))
+        url = (
+            html.dataDefinedProperties()
+            .property(key)
+            .valueAsString(target.createExpressionContext())[0]
+        )
+        self.assertTrue(url.startswith("data:text/html;base64,"))
+        self.assertEqual(b64decode(url.split(",", 1)[1]), b"<h1>Local page</h1>")
+
+    def test_web_assets_font_opt_out(self):
+        from qgis.core import QgsLayoutItemLabel
+
+        self.vector()
+        layout = self.layout()
+        label = QgsLayoutItemLabel(layout)
+        layout.addLayoutItem(label)
+        label.setMode(QgsLayoutItemLabel.Mode.ModeHtml)
+        label.setText('<style>@font-face {font-family: Demo; src: url("demo.woff2")}</style>')
+        (self.d / "demo.woff2").write_bytes(b"placeholder")
+        self.save()
+        out = self.export(include_fonts=False)
+        report = json.loads((out / "manifest.json").read_text())
+        self.assertFalse(report["fonts"])
+        self.assertTrue(report["layout_warnings"])
+        self.assertEqual(report["embedded_web_resources"], 0)
+
+    def test_model_restore(self):
+        from qgis._3d import Qgs3D, QgsVectorLayer3DRenderer, QgsPoint3DSymbol
+
+        Qgs3D.initialize()
+        layer = self.vector()
+        assets = self.d / "models"
+        assets.mkdir()
+        obj = assets / "test.obj"
+        obj.write_text("mtllib test.mtl\nv 0 0 0\nv 0 1 0\nv 1 0 0\nf 1 2 3\n")
+        (assets / "test.mtl").write_text("newmtl wood\nmap_Kd texture.png\n")
+        texture = self.png(assets / "texture.png")
+        symbol = QgsPoint3DSymbol()
+        symbol.setShape(QgsPoint3DSymbol.Shape.Model)
+        symbol.setShapeProperties({"model": str(obj)})
+        layer.setRenderer3D(QgsVectorLayer3DRenderer(symbol))
+        self.save()
+        out = self.export(archive=True)
+        assets.rename(self.d / "hidden")
+        restored = self.reopen(out)
+        renderer = restored.mapLayer(layer.id()).renderer3D()
+        from qgis.PyQt.QtXml import QDomDocument
+        from qgis.core import QgsReadWriteContext
+
+        doc = QDomDocument()
+        elem = doc.createElement("renderer-3d")
+        doc.appendChild(elem)
+        renderer.writeXml(elem, QgsReadWriteContext())
+        from xml.dom import minidom
+
+        model = Path(
+            next(
+                e.getAttribute("value")
+                for e in minidom.parseString(doc.toString()).getElementsByTagName("Option")
+                if e.getAttribute("name") == "model"
+            )
+        )
+        self.assertTrue(model.is_file())
+        self.assertTrue((model.parent / "test.mtl").is_file())
+        self.assertEqual((model.parent / "texture.png").read_bytes(), texture)
+
+    def test_skybox_texture_and_gltf(self):
+        from qgis.PyQt.QtCore import QSize
+        from qconsolidate3 import layout_assets
+        from xml.dom import minidom
+
+        self.vector()
+        self.save()
+        image = self.png(self.d / "texture.png")
+        (self.d / "mesh.bin").write_bytes(b"geometry")
+        (self.d / "test.gltf").write_text(
+            '{"buffers":[{"uri":"mesh.bin"}],"images":[{"uri":"texture.png"}]}'
+        )
+        doc = minidom.parseString(
+            '<Layout><background panoramic-texture-path="./texture.png" posX-texture-path="./texture.png"/><material diffuse_texture_path="./texture.png"/><shape-properties><Option name="model" value="./test.gltf"/></shape-properties></Layout>'
+        )
+        folder = self.d / "snapshot"
+        folder.mkdir()
+        import shutil
+
+        report = layout_assets.collect(
+            doc, self.p, folder, shutil.copyfile, False, True, lambda: None
+        )
+        self.assertFalse(report["layout_warnings"])
+        (self.d / "texture.png").unlink()
+        sky = doc.getElementsByTagName("background")[0]
+        self.assertEqual((folder / sky.getAttribute("posX-texture-path")).read_bytes(), image)
+        self.assertEqual(
+            sky.getAttribute("posX-texture-path"), sky.getAttribute("panoramic-texture-path")
+        )
+        model = folder / doc.getElementsByTagName("Option")[0].getAttribute("value")
+        self.assertEqual((model.parent / "mesh.bin").read_bytes(), b"geometry")
+        self.assertEqual((model.parent / "texture.png").read_bytes(), image)
+        path = doc.getElementsByTagName("material")[0].getAttribute("diffuse_texture_path")
+        self.assertFalse(
+            QgsApplication.imageCache().pathAsImage(path, QSize(), True, 1.0)[0].isNull()
+        )
+
     def test_widget_paths_after_move(self):
         from qgis.core import QgsEditorWidgetSetup, QgsValueRelationFieldFormatter
 
@@ -594,7 +900,7 @@ class ExportTests(unittest.TestCase):
         out = self.export(layout_warnings=warnings)
         report = json.loads((out / "manifest.json").read_text())
         self.assertTrue(report["requires_external"])
-        self.assertEqual(warnings, ["Check images and links in HTML labels."])
+        self.assertIn("Some HTML, CSS or SVG resources could not be embedded.", warnings)
         self.assertEqual(len(report["layout_files"]), 1)
         svg.rename(self.d / "hidden.svg")
         restored = self.reopen(out)

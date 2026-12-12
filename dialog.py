@@ -34,6 +34,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from . import layout_fonts
 from .bundle import (
     GPKG,
     SHP,
@@ -191,6 +192,23 @@ class PackageDialog(QDialog):
             "Keep external layers linked. Recipients will need the original sources."
         )
         body.addWidget(self.links)
+        self.fonts = QCheckBox("Include local layout fonts")
+        self.fonts.setChecked(True)
+        self.web = QCheckBox("Download public HTTPS layout assets")
+        self.web.setToolTip(
+            "Only enable for trusted projects. Web requests reveal your IP and requested URLs."
+        )
+        options = QHBoxLayout()
+        options.addWidget(self.fonts)
+        options.addWidget(self.web)
+        body.addLayout(options)
+        self.load_fonts = QPushButton("Load bundled fonts for this session")
+        self.load_fonts.setVisible(bool(layout_fonts.packaged_fonts(self.project)))
+        self.load_fonts.setToolTip(
+            "Use only with trusted packages. Reopen the project after loading fonts."
+        )
+        self.load_fonts.clicked.connect(self.restore_fonts)
+        body.addWidget(self.load_fonts)
         self.details = QLabel()
         self.details.setObjectName("sub")
         self.details.setWordWrap(True)
@@ -231,6 +249,15 @@ class PackageDialog(QDialog):
         if chosen:
             self.location.setText(chosen)
 
+    def restore_fonts(self):
+        failed = layout_fonts.load(layout_fonts.packaged_fonts(self.project))
+        self.load_fonts.setEnabled(False)
+        self.status.setText(
+            "Some fonts failed to load."
+            if failed
+            else "Fonts loaded. Reopen this project to refresh layout text."
+        )
+
     def save_project(self):
         self.iface.actionSaveProject().trigger()
         self.refresh()
@@ -262,7 +289,7 @@ class PackageDialog(QDialog):
                 if self.format.currentText() == SHP
                 else ""
             )
-            + "Pending edits are copied. Check external fonts, forms, layout files and connection details before sharing."
+            + "Pending edits are copied. Check font licenses, forms and connection details before sharing."
         )
         self.validate()
 
@@ -338,6 +365,8 @@ class PackageDialog(QDialog):
                 self.links.isChecked(),
                 self.tick,
                 layout_warnings=warnings,
+                include_fonts=self.fonts.isChecked(),
+                download_web=self.web.isChecked(),
             )
             message = f"Package created  ·  {self.result_path}"
             if warnings:
