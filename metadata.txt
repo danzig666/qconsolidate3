@@ -2,7 +2,7 @@
 name=QConsolidate3
 description=Package QGIS projects with local data, tiles, meshes, point clouds, scenes and attachments.
 about=Build a new project copy without editing the sources. Review the layer plan, keep online layers linked by choice, convert vectors to GeoPackage or Shapefile and package raster data with a manifest. Retains layer IDs, groups and project attachments.
-version=1.1.0
+version=1.1.1
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 supportsQt6=True
@@ -16,7 +16,11 @@ tracker=https://github.com/danzig666/qconsolidate3/issues
 repository=https://github.com/danzig666/qconsolidate3
 experimental=False
 deprecated=False
-changelog=1.1.0
+changelog=1.1.1
+    - Package local layout images, SVG endpoints and symbol files.
+    - Rewrite Value Relation and Relation Reference widget sources.
+    - Reuse GeoPackage primary keys on repeated exports.
+    1.1.0
     - Copy local mesh, tile, point cloud and 3D scene datasets.
     - Preserve QGS attachments, groups and annotations.
     - Check restored layers and identify required plugins and services.

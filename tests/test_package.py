@@ -193,12 +193,19 @@ class ExportTests(unittest.TestCase):
 
     def test_vrt_becomes_independent(self):
         l = self.raster(True)
+        l.setScaleBasedVisibility(True)
+        l.setMinimumScale(50000)
+        l.setMaximumScale(500)
         self.save()
         out = self.export(archive=True)
         (self.d / "dem.vrt").unlink()
         (self.d / "elevation.tif").unlink()
         p = self.reopen(out)
-        self.assertEqual(gdal.Open(p.mapLayer(l.id()).source()).ReadAsArray()[0, 0], 17)
+        r = p.mapLayer(l.id())
+        self.assertEqual(
+            (r.hasScaleBasedVisibility(), r.minimumScale(), r.maximumScale()), (True, 50000, 500)
+        )
+        self.assertEqual(gdal.Open(r.source()).ReadAsArray().tolist(), [[17] * 4] * 3)
 
     def test_existing_targets_and_unsafe_names(self):
         self.vector()
@@ -457,6 +464,206 @@ class ExportTests(unittest.TestCase):
         out = self.export(archive=True)
         with ZipFile(out) as z:
             self.assertTrue(any(f.endswith("elevation.tif.aux.xml") for f in z.namelist()))
+
+    def test_widget_paths_after_move(self):
+        from qgis.core import QgsEditorWidgetSetup, QgsValueRelationFieldFormatter
+
+        original = self.vector("Lookup")
+        opts = QgsVectorFileWriter.SaveVectorOptions()
+        path = self.d / "private_lookup.gpkg"
+        QgsVectorFileWriter.writeAsVectorFormatV3(
+            original, str(path), self.p.transformContext(), opts
+        )
+        self.p.clear()
+        a = QgsVectorLayer(str(path), "Lookup", "ogr")
+        self.p.addMapLayer(a)
+        c = self.vector("Main")
+        cfg = {
+            "Layer": a.id(),
+            "LayerName": a.name(),
+            "LayerSource": a.source(),
+            "LayerProviderName": "ogr",
+            "Key": "fid",
+            "Value": "code",
+        }
+        c.setEditorWidgetSetup(0, QgsEditorWidgetSetup("ValueRelation", cfg))
+        ref = {
+            "ReferencedLayerId": a.id(),
+            "ReferencedLayerDataSource": a.source(),
+            "ReferencedLayerProviderKey": "ogr",
+            "ReferencedLayerName": a.name(),
+        }
+        c.setEditorWidgetSetup(1, QgsEditorWidgetSetup("RelationReference", ref))
+        self.save()
+        out = self.export(archive=True)
+        layer_id = c.id()
+        self.assertEqual(c.editorWidgetSetup(0).config()["LayerSource"], str(path))
+        self.p.clear()
+        path.rename(self.d / "offline.gpkg")
+        dest = self.d / "relocated"
+        with ZipFile(out) as z:
+            z.extractall(dest)
+        project = dest / "Travel.qgz"
+        self.assertNotIn("private_lookup.gpkg", b._snapshot(project)[0].toxml())
+        self.assertTrue(self.p.read(str(project)))
+        restored = self.p.mapLayer(layer_id)
+        widget = restored.editorWidgetSetup(restored.fields().indexOf("fid"))
+        self.assertEqual(widget.type(), "ValueRelation")
+        config = widget.config()
+        target = self.p.mapLayer(config["Layer"])
+        self.assertEqual((dest / config["LayerSource"]).resolve(), Path(target.source()))
+        self.assertEqual(config["LayerProviderName"], "ogr")
+        reference = restored.editorWidgetSetup(restored.fields().indexOf("code")).config()
+        self.assertEqual(reference["ReferencedLayerDataSource"], config["LayerSource"])
+        self.assertEqual(
+            [x.value for x in QgsValueRelationFieldFormatter.createCache(config)], ["Őrség"]
+        )
+
+    def test_repeated_geopackage_key(self):
+        layer = self.vector(
+            schema="field=qc_id:integer&field=code:string", rows=((55, "A"), (55, "B"))
+        )
+        key = layer.id()
+        self.save()
+        for name in ("First", "Second", "Third"):
+            out = b.export_project(self.p, self.d, name)
+            self.p.clear()
+            self.assertTrue(self.p.read(str(out / (name + ".qgz"))))
+            layer = self.p.mapLayer(key)
+            self.assertEqual(layer.fields().names(), ["qc_id_", "qc_id", "code"])
+            self.assertCountEqual(
+                [(f["qc_id_"], f["qc_id"], f["code"]) for f in layer.getFeatures()],
+                [(1, 55, "A"), (2, 55, "B")],
+            )
+
+    def test_same_source_filtered_duplicates(self):
+        self.vector(rows=((42, "keep"), (53, "second")))
+        self.save()
+        out = self.export()
+        self.p.clear()
+        source = str(next(out.rglob("*.gpkg")))
+        for code in ["keep", "second"]:
+            layer = QgsVectorLayer(source + f"|subset=code='{code}'", "duplicate", "ogr")
+            self.assertTrue(layer.isValid())
+            self.p.addMapLayer(layer)
+        self.save()
+        result = b.export_project(self.p, self.d, "Again", archive=True)
+        self.p.clear()
+        out.rename(self.d / "gone")
+        with ZipFile(result) as z:
+            z.extractall(self.d / "move")
+        self.assertTrue(self.p.read(str(self.d / "move/Again.qgz")))
+        layers = list(self.p.mapLayers().values())
+        self.assertCountEqual(
+            [(f["fid"], f["code"]) for x in layers for f in x.getFeatures()],
+            [(42, "keep"), (53, "second")],
+        )
+        self.assertEqual(len(set(x.source() for x in layers)), 2)
+        for layer in layers:
+            self.assertEqual(layer.fields().names(), ["qc_id", "fid", "code"])
+            self.assertEqual(layer.featureCount(), 1)
+
+    def test_layout_symbol_and_runtime_dependencies(self):
+        from qgis.core import (
+            QgsPrintLayout,
+            QgsMarkerSymbol,
+            QgsSvgMarkerSymbolLayer,
+            QgsLayoutItemMarker,
+            QgsLayoutItemLabel,
+        )
+
+        self.vector()
+        svg = self.d / "layout marker.svg"
+        svg.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="3"/></svg>'
+        )
+        layout = QgsPrintLayout(self.p)
+        layout.initializeDefaults()
+        layout.setName("legend")
+        self.p.layoutManager().addLayout(layout)
+        marker = QgsLayoutItemMarker(layout)
+        symbol = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(str(svg))])
+        marker.setSymbol(symbol)
+        layout.addLayoutItem(marker)
+        label = QgsLayoutItemLabel(layout)
+        label.setMode(QgsLayoutItemLabel.Mode.ModeHtml)
+        label.setText('<img src="local.png">')
+        layout.addLayoutItem(label)
+        self.save()
+        warnings = []
+        out = self.export(layout_warnings=warnings)
+        report = json.loads((out / "manifest.json").read_text())
+        self.assertTrue(report["requires_external"])
+        self.assertEqual(warnings, ["Check images and links in HTML labels."])
+        self.assertEqual(len(report["layout_files"]), 1)
+        svg.rename(self.d / "hidden.svg")
+        restored = self.reopen(out)
+        items = restored.layoutManager().layoutByName("legend").items()
+        item = next(i for i in items if isinstance(i, QgsLayoutItemMarker))
+        self.assertTrue(Path(item.symbol().symbolLayer(0).path()).is_file())
+
+    def test_layout_assets(self):
+        from qgis.core import QgsPrintLayout, QgsLayoutItemPicture, QgsLayoutItemPolyline
+        from qgis.PyQt.QtGui import QImage
+
+        self.vector()
+        self.p.setFilePathStorage(Qgis.FilePathType.Absolute)
+        layout = QgsPrintLayout(self.p)
+        layout.initializeDefaults()
+        layout.setName("test")
+        self.p.layoutManager().addLayout(layout)
+        expected = []
+        for i in range(2):
+            sub = self.d / str(i)
+            sub.mkdir()
+            svg = sub / "symbol.svg"
+            svg.write_text(
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="{i + 2}"/></svg>'
+            )
+            png = sub / "symbol.png"
+            image = QImage(8, 8, QImage.Format.Format_RGB32)
+            image.fill(i)
+            self.assertTrue(image.save(str(png)))
+            for path in (svg, png):
+                pic = QgsLayoutItemPicture(layout)
+                pic.setPicturePath(str(path))
+                layout.addLayoutItem(pic)
+                expected.append(path.read_bytes())
+        line = QgsLayoutItemPolyline(layout)
+        line.setStartSvgMarkerPath(str(svg))
+        line.setEndSvgMarkerPath(str(svg))
+        layout.addLayoutItem(line)
+        self.save()
+        out = self.export(archive=True)
+        for i in range(2):
+            (self.d / str(i)).rename(self.d / ("gone" + str(i)))
+        p = self.reopen(out)
+        restored = p.layoutManager().layoutByName("test")
+        items = restored.items()
+        pictures = [Path(i.picturePath()) for i in items if isinstance(i, QgsLayoutItemPicture)]
+        self.assertCountEqual([p.read_bytes() for p in pictures], expected)
+        marker = next(i for i in items if isinstance(i, QgsLayoutItemPolyline))
+        self.assertIn(Path(marker.startSvgMarkerPath()), pictures)
+        self.assertEqual(marker.startSvgMarkerPath(), marker.endSvgMarkerPath())
+        report = json.loads((self.d / "moved elsewhere" / "manifest.json").read_text())
+        self.assertEqual(len(report["layout_files"]), 4)
+        self.assertFalse(report["layout_warnings"])
+
+    def test_missing_layout_picture(self):
+        from qgis.core import QgsPrintLayout, QgsLayoutItemPicture
+
+        self.vector()
+        layout = QgsPrintLayout(self.p)
+        layout.initializeDefaults()
+        layout.setName("test")
+        self.p.layoutManager().addLayout(layout)
+        pic = QgsLayoutItemPicture(layout)
+        pic.setPicturePath(str(self.d / "missing.png"))
+        layout.addLayoutItem(pic)
+        self.save()
+        with self.assertRaisesRegex(b.PackageError, "Missing layout resource"):
+            self.export()
+        self.assertFalse((self.d / "Travel").exists())
 
     def test_dialog_and_reload(self):
         self.vector("District boundaries")

@@ -21,7 +21,7 @@ from qgis.core import (
     QgsVectorLayer,
 )
 
-from . import datasets
+from . import datasets, layout_assets
 
 LOCAL = "Copy dataset"
 PROJECT = "In project"
@@ -152,9 +152,19 @@ def _vector(layer, base, fmt, context, step):
         path = base.with_suffix(".gpkg")
         opts.driverName = "GPKG"
         opts.layerName = "features"
-        # Let OGR create a separate physical key. Preserve even duplicate user fid values.
+        # Reuse an actual GeoPackage primary key, including older package keys.
+        # Ordinary fields called fid or qc_id must retain their values and duplicates.
+        fid = _free_field("qc_id", names)
+        keys = layer.primaryKeyAttributes()
+        if (
+            layer.providerType() == "ogr"
+            and layer.storageType() == "GPKG"
+            and len(keys) == 1
+            and keys[0] in indices
+        ):
+            fid = source.at(keys[0]).name()
         opts.layerOptions = [
-            "FID=" + _free_field("qc_id", names),
+            "FID=" + fid,
             "GEOMETRY_NAME=" + _free_field("qc_geom", names),
         ]
     else:
@@ -307,7 +317,36 @@ def _nodes(doc):
     return result
 
 
+def _widget_sources(doc, changes):
+    keys = {
+        "ValueRelation": ("Layer", "LayerSource", "LayerProviderName"),
+        "RelationReference": (
+            "ReferencedLayerId",
+            "ReferencedLayerDataSource",
+            "ReferencedLayerProviderKey",
+        ),
+    }
+    for widget in doc.getElementsByTagName("editWidget"):
+        spec = keys.get(widget.getAttribute("type"))
+        if not spec:
+            continue
+        id_key, uri_key, provider_key = spec
+        config = _element(widget, "config")
+        group = _element(config, "Option") if config else None
+        if not group:
+            continue
+        opts = {n.getAttribute("name"): n for n in group.childNodes if n.nodeName == "Option"}
+        if id_key not in opts:
+            continue
+        change = changes.get(opts[id_key].getAttribute("value"))
+        if change:
+            for name, value in zip((uri_key, provider_key), change):
+                if name in opts:
+                    opts[name].setAttribute("value", value)
+
+
 def _patch(doc, nodes, changes):
+    _widget_sources(doc, changes)
     for key, (uri, provider) in changes.items():
         node = nodes[key]
         _set_text(_element(node, "datasource"), uri)
@@ -407,7 +446,7 @@ def _dataset(project, layer, node, folder, sub, step):
     return output, uri, len(copies)
 
 
-def _verify(project, saved, records):
+def _verify(project, saved, records, original_doc):
     with ZipFile(saved) as z:
         if z.testzip():
             raise PackageError("Project attachment integrity check failed.")
@@ -429,6 +468,8 @@ def _verify(project, saved, records):
     try:
         if not restored.read(str(saved)):
             raise PackageError("Cannot reopen packaged project.")
+        if not layout_assets.verify(restored, saved.parent, original_doc):
+            raise PackageError("A layout image failed the restore check.")
         if set(restored.mapLayers()) != set(project.mapLayers()) - external:
             raise PackageError("Packaged layer IDs changed.")
         if len(restored.mainAnnotationLayer().items()) != len(
@@ -503,6 +544,7 @@ def export_project(
     archive=False,
     allow_links=False,
     progress=lambda value, message: None,
+    layout_warnings=None,
 ):
     """Publish exactly one new folder or archive, never merge into prior output."""
     src = project_file(project)
@@ -575,19 +617,35 @@ def export_project(
             changes[item.id] = ("./" + row["file"], provider)
         progress(86, "Writing project")
         _patch(doc, nodes, changes)
+        try:
+            assets, warnings = layout_assets.collect(
+                doc,
+                project,
+                folder,
+                lambda src, dst: _copy_file(
+                    src, dst, lambda _: progress(86, "Copying layout assets")
+                ),
+            )
+        except ValueError as exc:
+            raise PackageError(str(exc)) from exc
+        if layout_warnings is not None:
+            layout_warnings.extend(warnings)
         saved = folder / (name + ".qgz")
         _project_copy(src, member, doc, saved)
         if set(_nodes(_snapshot(saved)[0])) != set(nodes):
             raise PackageError("The bundled project could not be verified.")
         progress(87, "Checking restored layers")
-        verification = _verify(project, saved, records)
+        verification = _verify(project, saved, records, doc)
         (folder / "manifest.json").write_text(
             json.dumps(
                 {
                     "project": saved.name,
                     "qgis": Qgis.QGIS_VERSION,
                     "verification": verification,
-                    "requires_external": any(r["action"] == LINK for r in records),
+                    "layout_files": assets,
+                    "layout_warnings": warnings,
+                    "requires_external": bool(warnings)
+                    or any(r["action"] == LINK for r in records),
                     "layers": records,
                 },
                 ensure_ascii=False,

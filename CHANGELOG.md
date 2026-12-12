@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v1.1.1
+
+- Packaged local layout pictures, SVG line endpoints and static marker and fill files in a dedicated `layouts/` directory.
+- Added restore checks for picture paths and warnings for [layout resources that need review](https://github.com/danzig666/qconsolidate3/blob/v1.1.1/docs/layout-files.md).
+- Updated Value Relation and Relation Reference widgets to point to packaged data by layer ID.
+- Reused existing GeoPackage primary keys to stop repeated exports from adding columns while preserving user fields.
+- Added regression tests for relocated layouts, lookup widgets, repeated exports, duplicate filtered layers and scale-dependent VRTs.
+
 ## v1.1.0
 
 - Fixed broken local mesh, vector tile, point cloud and tiled scene paths for projects saved with relative or absolute paths.

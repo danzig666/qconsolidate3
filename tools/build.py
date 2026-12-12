@@ -11,6 +11,7 @@ FILES = (
     "dialog.py",
     "bundle.py",
     "datasets.py",
+    "layout_assets.py",
     "icons/qconsolidate.png",
     "icons/qconsolidate.svg",
     "metadata.txt",

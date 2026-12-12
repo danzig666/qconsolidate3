@@ -328,6 +328,7 @@ class PackageDialog(QDialog):
         self.last_update = 0
         self.result_path = None
         try:
+            warnings = []
             self.result_path = export_project(
                 self.project,
                 self.location.text(),
@@ -336,8 +337,11 @@ class PackageDialog(QDialog):
                 bool(self.kind.currentIndex()),
                 self.links.isChecked(),
                 self.tick,
+                layout_warnings=warnings,
             )
             message = f"Package created  ·  {self.result_path}"
+            if warnings:
+                message = "Package created. Review layout warnings in manifest.json before sharing."
         except Exception as exc:
             message = str(exc) if isinstance(exc, Cancelled) else f"Package failed  ·  {exc}"
         finally:
