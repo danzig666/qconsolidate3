@@ -9,6 +9,7 @@ FILES = (
     "__init__.py",
     "qconsolidate.py",
     "dialog.py",
+    "provider.py",
     "bundle.py",
     "datasets.py",
     "native.py",

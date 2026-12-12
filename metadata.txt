@@ -2,10 +2,11 @@
 name=QConsolidate3
 description=Package QGIS projects with local data, tiles, meshes, point clouds, scenes and attachments.
 about=Build a new project copy without editing the sources. Review the layer plan, keep online layers linked by choice, preserve local formats and saved memory layers, convert vectors to GeoPackage or Shapefile and package raster data with a manifest. Retains layer IDs, groups and project attachments.
-version=1.3.0
+version=1.4.0-beta1
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 supportsQt6=True
+hasProcessingProvider=yes
 author=Danzig
 email=abelke@gmail.com
 icon=icons/qconsolidate.png
@@ -16,7 +17,10 @@ tracker=https://github.com/danzig666/qconsolidate3/issues
 repository=https://github.com/danzig666/qconsolidate3
 experimental=False
 deprecated=False
-changelog=1.3.0
+changelog=1.4.0-beta1
+    - Package the current project or a saved QGS or QGZ with QGIS Processing.
+    - Run folder and ZIP exports from the toolbox, PyQGIS or qgis_process.
+    1.3.0
     - Added Keep original formats for folder and ZIP exports, including local dataset companions and supported VRT sources.
     - Preserved layer filters and table selections while copying shared databases once, including committed SQLite log data.
     - Added a whole-dataset warning and blocked source copies with pending file edits.

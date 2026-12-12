@@ -18,6 +18,8 @@ from osgeo import gdal
 from qgis.core import (
     Qgis,
     QgsApplication,
+    QgsProcessingContext,
+    QgsProcessingFeedback,
     QgsProject,
     QgsVectorLayer,
     QgsFeature,
@@ -1213,6 +1215,114 @@ class ExportTests(unittest.TestCase):
             self.export()
         self.assertFalse((self.d / "Travel").exists())
 
+    def algorithm(self):
+        obj = plugin.classFactory(None)
+        obj.initProcessing()
+        self.addCleanup(obj.unload)
+        obj.initProcessing()
+        alg = QgsApplication.processingRegistry().createAlgorithmById(
+            "qconsolidate3:packageproject"
+        )
+        self.assertIsNotNone(alg)
+        self.assertTrue(alg.flags() & Qgis.ProcessingAlgorithmFlag.NoThreading)
+        return alg
+
+    def process(self, alg, feedback=None, error=None, **options):
+        ctx = QgsProcessingContext()
+        ctx.setProject(self.p)
+        feedback = feedback or QgsProcessingFeedback()
+        params = dict(DESTINATION=str(self.d), **options)
+        result, ok = alg.run(params, ctx, feedback)
+        if error:
+            self.assertFalse(ok)
+            self.assertIn(error, feedback.textLog())
+        else:
+            self.assertTrue(ok, feedback.textLog())
+        return result
+
+    def test_processing_live(self):
+        layer = self.vector()
+        self.save()
+        feedback = QgsProcessingFeedback()
+        result = self.process(self.algorithm(), feedback)
+        self.assertEqual(result["FOLDER"], str(self.d / "source"))
+        self.assertEqual(result["OUTPUT"], result["FOLDER"])
+        self.assertEqual(result["QGZ"], str(self.d / "source" / "source.qgz"))
+        self.assertEqual(json.loads(Path(result["MANIFEST"]).read_text())["format"], b.GPKG)
+        self.assertFalse(result["REQUIRES_EXTERNAL"])
+        self.assertEqual(result["LAYER_COUNT"], 1)
+        self.assertEqual(feedback.progress(), 100)
+        self.assertEqual(
+            self.reopen(Path(result["OUTPUT"]), "source").mapLayer(layer.id()).featureCount(), 1
+        )
+
+    def test_processing_disk(self):
+        layer, data = self.saved_memory(3)
+        key = layer.id()
+        self.save(".qgs")
+        Path(str(self.src) + ".mldata").write_bytes(data)
+        self.p.clear()
+        active = self.vector("Untouched")
+        self.p.setDirty(True)
+        feedback = QgsProcessingFeedback()
+        result = self.process(
+            self.algorithm(), feedback, PROJECT=str(self.src), NAME="Trip", FORMAT=2, ARCHIVE=True
+        )
+        self.assertEqual(result["ZIP"], str(self.d / "Trip.zip"))
+        self.assertTrue(result["REQUIRES_EXTERNAL"])
+        self.assertEqual(result["ZIP"], result["OUTPUT"])
+        with ZipFile(result["ZIP"]) as z:
+            self.assertEqual(z.read("Trip.qgz.mldata"), data)
+            row = json.loads(z.read("manifest.json"))["layers"][0]
+            self.assertEqual(row["id"], key)
+            self.assertEqual(row["features"], 1)
+        self.assertIn("Memory Layer Saver", feedback.textLog())
+        self.assertTrue(self.p.isDirty())
+        self.assertEqual(self.p.mapLayer(active.id()), active)
+
+    def test_processing_options(self):
+        self.vector(schema="field=code:string", rows=(("one",),))
+        self.save()
+        with patch.object(b, "export_project", wraps=b.export_project) as call:
+            result = self.process(
+                self.algorithm(), FORMAT=1, INCLUDE_FONTS=False, DOWNLOAD_WEB=True
+            )
+            self.assertTrue(call.call_args.kwargs["download_web"])
+            self.assertFalse(call.call_args.kwargs["include_fonts"])
+        self.assertEqual(len(list(Path(result["OUTPUT"]).rglob("*.shp"))), 1)
+
+    def test_processing_links(self):
+        self.p.addMapLayer(
+            QgsRasterLayer("type=xyz&url=https://example.invalid/{z}/{x}/{y}.png", "Tiles", "wms")
+        )
+        self.save()
+        alg = self.algorithm()
+        self.process(alg, error="Tiles")
+        result = self.process(alg, ALLOW_LINKS=True)
+        self.assertTrue(result["REQUIRES_EXTERNAL"])
+        self.assertIn("Tiles", result["WARNINGS"])
+
+    def test_processing_guardrails(self):
+        self.vector()
+        self.save()
+        alg = self.algorithm()
+        self.process(alg, error="Cannot read", PROJECT=str(self.d / "missing.qgs"))
+        self.process(alg)
+        self.process(alg, error="already exists")
+        self.p.setDirty(True)
+        self.process(alg, error="latest project changes", NAME="Other")
+        self.assertFalse((self.d / "Other").exists())
+
+    def test_processing_cancel(self):
+        self.vector()
+        self.save()
+        fb = QgsProcessingFeedback()
+        fb.progressChanged.connect(lambda value: fb.cancel() if value >= 99 else None)
+        self.process(self.algorithm(), fb, ARCHIVE=True)
+        self.assertTrue(fb.isCanceled())
+        self.assertFalse((self.d / "source.zip").exists())
+        self.assertFalse(list(self.d.glob(".qconsolidate-*")))
+
     def test_dialog_and_reload(self):
         self.vector("District boundaries")
         self.vector("Public transport")
@@ -1225,6 +1335,7 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(len(iface.actions), 1)
             self.assertFalse(iface.actions[0].icon().isNull())
             obj.unload()
+            self.assertIsNone(QgsApplication.processingRegistry().providerById("qconsolidate3"))
             self.assertFalse(iface.actions or iface.menu)
         dialog = PackageDialog(iface)
         dialog.location.setText(str(self.d))

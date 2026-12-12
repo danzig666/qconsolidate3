@@ -4,7 +4,7 @@
 
 Package a QGIS project for another computer. Choose a folder or ZIP, review the layers, and open the resulting QGZ with its local data alongside it.
 
-**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.3.0/qconsolidate3-1.3.0.zip)** · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
+**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.3.0/qconsolidate3-1.3.0.zip)** · [Processing guide](#run-from-qgis-processing) · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
 
 QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 
@@ -95,6 +95,49 @@ In this example, **Reference tiles** uses a service. Confirm the checkbox only i
 <img src="docs/linked.png" width="630" alt="QGIS linked-layer warning with one reference tile service and Create package disabled pending confirmation">
 
 For a linked local file, a relative path can point inside the new folder instead of back to the original. An absolute path only works while that same location is accessible. See [all nine layer types](docs/layer-coverage.md) before relying on a package as a backup.
+
+## Run from QGIS Processing
+
+Available in the 1.4.0 beta. Enable QConsolidate3 and open **Processing Toolbox → QConsolidate3 → Package project**. Choose **Run as Batch Process** to package multiple projects. Give each row a distinct output name if project filenames repeat.
+
+<img src="docs/processing.png" width="800" alt="QGIS Processing dialog for Package project with original formats selected">
+
+**Save project changes before running.** Leave `PROJECT` blank to include live scratch features from the current Processing context. Specifying a file opens a separate project, even if the same file is open in QGIS. Only memory features persisted to disk can be recovered in that case. Existing packages are never overwritten.
+
+| Input | Meaning | Default |
+|---|---|---|
+| `PROJECT` | Path to a trusted QGS or QGZ | Current project |
+| `DESTINATION` | Existing parent directory | Required |
+| `NAME` | New package name without extension | Project filename stem |
+| `FORMAT` | 0 GeoPackage, 1 Shapefile, 2 Keep original formats | 0 |
+| `ARCHIVE` | Create a ZIP instead of a folder | False |
+| `ALLOW_LINKS` | Permit layers that need external sources | False |
+| `INCLUDE_FONTS` | Copy available local layout fonts | True |
+| `DOWNLOAD_WEB` | Fetch public HTTPS layout assets | False |
+
+In the QGIS Python console, run the following to package the current project. Replace the example directory with an existing folder.
+
+```python
+import processing
+
+result = processing.run("qconsolidate3:packageproject", {
+    "DESTINATION": "/data/backups",
+    "NAME": "Survey",
+    "FORMAT": 2,
+    "ARCHIVE": True,
+})
+print(result["OUTPUT"], result["WARNINGS"])
+```
+
+For unattended runs, install the plugin in the profile used by `qgis_process`. If needed, enable it once with `qgis_process plugins enable qconsolidate3`.
+
+```sh
+qgis_process --json run qconsolidate3:packageproject -- \
+  PROJECT="/data/Fieldwork.qgz" DESTINATION="/data/backups" \
+  NAME=Fieldwork-copy FORMAT=0 ARCHIVE=1
+```
+
+Use `OUTPUT` for the package path in either mode. Folder runs also return `FOLDER`, `QGZ` and `MANIFEST`. ZIP runs return `ZIP` and store the manifest inside the archive. For automation, check `LAYER_COUNT`, `REQUIRES_EXTERNAL` and `WARNINGS`. Processing reports progress, supports cancellation between steps and uses the same restore checks as the desktop dialog.
 
 ## Open and verify the copy
 

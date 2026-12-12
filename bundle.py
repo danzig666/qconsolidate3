@@ -585,6 +585,7 @@ def export_project(
     layout_warnings=None,
     include_fonts=True,
     download_web=False,
+    report=None,
 ):
     """Publish exactly one new folder or archive, never merge into prior output."""
     src = project_file(project)
@@ -735,23 +736,19 @@ def export_project(
             raise PackageError("The bundled project could not be verified.")
         progress(87, "Checking restored layers")
         verification = _verify(project, saved, records, doc)
+        manifest = {
+            "project": saved.name,
+            "format": vector_format,
+            "memory_data": saver_file,
+            "qgis": Qgis.QGIS_VERSION,
+            "verification": verification,
+            **resources,
+            "requires_external": bool(warnings)
+            or any(r["action"] in (LINK, SAVED) for r in records),
+            "layers": records,
+        }
         (folder / "manifest.json").write_text(
-            json.dumps(
-                {
-                    "project": saved.name,
-                    "format": vector_format,
-                    "memory_data": saver_file,
-                    "qgis": Qgis.QGIS_VERSION,
-                    "verification": verification,
-                    **resources,
-                    "requires_external": bool(warnings)
-                    or any(r["action"] in (LINK, SAVED) for r in records),
-                    "layers": records,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         if archive:
             packed = Path(tmp) / "bundle.zip"
@@ -766,4 +763,6 @@ def export_project(
                 os.link(packed, target)  # Exclusive publication on POSIX.
         else:
             folder.rename(target)
+    if report is not None:
+        report.update(manifest)
     return target

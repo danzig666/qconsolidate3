@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added **Package project** to the QGIS Processing Toolbox for current projects and saved QGS or QGZ files.
+- Exposed folder and ZIP export, format selection, linked layers, fonts and HTTPS assets for batch jobs, models, PyQGIS and `qgis_process`.
+- Returned package paths, layer counts, external dependency status and warnings to Processing callers.
+
 ## v1.3.0
 
 - Added **Keep original formats** for folder and ZIP exports, including local dataset companions and supported VRT sources.
