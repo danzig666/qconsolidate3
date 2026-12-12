@@ -694,4 +694,9 @@ class ExportTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    try:
+        unittest.main(verbosity=2)
+    finally:
+        QgsProject.instance().clear()
+        app.processEvents()
+        app.exitQgis()
