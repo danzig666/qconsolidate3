@@ -4,7 +4,7 @@
 
 Package a QGIS project for another computer. Choose a folder or ZIP, review the layers, and open the resulting QGZ with its local data alongside it.
 
-**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.3.0/qconsolidate3-1.3.0.zip)** · [Processing guide](#run-from-qgis-processing) · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
+**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.4.0/qconsolidate3-1.4.0.zip)** · [Processing guide](#run-from-qgis-processing) · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
 
 QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 
@@ -15,11 +15,11 @@ QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 *This 17-second walkthrough uses a sample project in QGIS 4.4. We moved the extracted project, hid the original terrain file and verified that all seven layers loaded from the copy.* [View the restored map as a still image](docs/restored.png) · [Follow the written steps](#package-your-project)
 
 > [!IMPORTANT]
-> **Check the layer plan before going offline.** Version 1.3.0 handles all nine QGIS layer types and reopens local layers before publishing. **Keep linked** means the recipient still needs a service, dataset or plugin. Rebuild older packages from the originals to recover previously omitted files. [See the restore results](docs/layer-coverage.md).
+> **Check the layer plan before going offline.** Version 1.4.0 handles all nine QGIS layer types and reopens local layers before publishing. **Keep linked** means the recipient still needs a service, dataset or plugin. Rebuild older packages from the originals to recover previously omitted files. [See the restore results](docs/layer-coverage.md).
 
 ## Install
 
-1. Download **qconsolidate3-1.3.0.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
+1. Download **qconsolidate3-1.4.0.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
 2. In QGIS, open **Plugins → Manage and Install Plugins → Install from ZIP**. Select the file and install it.
 3. Enable **QConsolidate3**. Click the stacked map icon or choose **Plugins → QConsolidate → Package project**.
 
@@ -98,7 +98,9 @@ For a linked local file, a relative path can point inside the new folder instead
 
 ## Run from QGIS Processing
 
-Available in the 1.4.0 beta. Enable QConsolidate3 and open **Processing Toolbox → QConsolidate3 → Package project**. Choose **Run as Batch Process** to package multiple projects. Give each row a distinct output name if project filenames repeat.
+QConsolidate3 1.4.0 adds the Processing algorithm `qconsolidate3:packageproject`. Enable the plugin and open **Processing Toolbox → QConsolidate3 → Package project**. Choose **Run as Batch Process** to package multiple projects. Give each row a distinct output name if project filenames repeat.
+
+In the **Graphical Modeler**, add **Package project** as a step and connect a project file and destination directory. Use `OUTPUT` for the resulting path or `REQUIRES_EXTERNAL` to flag packages that need review. The algorithm packages layers already in the project. Save any new model outputs into the project before packaging them.
 
 <img src="docs/processing.png" width="800" alt="QGIS Processing dialog for Package project with original formats selected">
 
@@ -129,7 +131,7 @@ result = processing.run("qconsolidate3:packageproject", {
 print(result["OUTPUT"], result["WARNINGS"])
 ```
 
-For unattended runs, install the plugin in the profile used by `qgis_process`. If needed, enable it once with `qgis_process plugins enable qconsolidate3`.
+For unattended runs, install the plugin in the profile used by `qgis_process`. Use `qgis_process help qconsolidate3:packageproject` to inspect its inputs and outputs after enabling it. If needed, enable it once with `qgis_process plugins enable qconsolidate3`.
 
 ```sh
 qgis_process --json run qconsolidate3:packageproject -- \
@@ -175,9 +177,9 @@ The exporter stages data beside the destination, checks datasets and verifies ZI
 
 ### Preparing a release
 
-Record user-visible changes as short bullets under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Before tagging, move them under a heading matching the tag exactly, such as `## v1.3.0`. Keep one change per line beginning with `- `. Preview the GitHub release text with `python3 tools/release_notes.py v1.3.0`.
+Record user-visible changes as short bullets under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Before tagging, move them under a heading matching the tag exactly, such as `## v1.4.0`. Keep one change per line beginning with `- `. Preview the GitHub release text with `python3 tools/release_notes.py v1.4.0`.
 
-Update the metadata version, build and test the ZIP, then commit its checksum in `releases/v1.3.0.sha256`. The tag workflow verifies the package and publishes only the matching changelog section with installation instructions. Missing, duplicate or bullet-free entries stop publication.
+Update the metadata version, build and test the ZIP, then commit its checksum in `releases/v1.4.0.sha256`. The tag workflow verifies the package and publishes only the matching changelog section with installation instructions. Missing, duplicate or bullet-free entries stop publication.
 
 ## Credits and license
 

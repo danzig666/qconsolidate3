@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+## v1.4.0
+
 - Added **Package project** to the QGIS Processing Toolbox for current projects and saved QGS or QGZ files.
 - Exposed folder and ZIP export, format selection, linked layers, fonts and HTTPS assets for batch jobs, models, PyQGIS and `qgis_process`.
 - Returned package paths, layer counts, external dependency status and warnings to Processing callers.
+- Documented [Processing inputs, outputs and examples](https://github.com/danzig666/qconsolidate3/blob/v1.4.0/README.md#run-from-qgis-processing).
 
 ## v1.3.0
 
