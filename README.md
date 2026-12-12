@@ -8,9 +8,11 @@ Package a QGIS project for another computer. Choose a folder or ZIP, review the 
 
 QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 
-![QGIS 4 showing seven restored Riverside layers, including the survey route and sample sites](docs/restored.png)
+## See it in action
 
-*Riverside is a synthetic fieldwork project. We extracted the package into a different directory and reopened it in QGIS 4.4 with the original terrain file unavailable. All seven layers loaded.*
+![QGIS 4 walkthrough showing how to choose ZIP archive, review seven layers, create the package and reopen the extracted Riverside project](docs/walkthrough.gif)
+
+*This 17-second walkthrough uses a sample project in QGIS 4.4. We moved the extracted project, hid the original terrain file and verified that all seven layers loaded from the copy.* [View the restored map as a still image](docs/restored.png) · [Follow the written steps](#package-your-project)
 
 > [!IMPORTANT]
 > **Check the layer plan before going offline.** Version 1.2.0 handles all nine QGIS layer types and reopens local layers before publishing. **Keep linked** means the recipient still needs a service, dataset or plugin. Rebuild older packages from the originals to recover previously omitted files. [See the restore results](docs/layer-coverage.md).
