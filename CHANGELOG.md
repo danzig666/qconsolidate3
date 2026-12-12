@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v1.3.0
+
+- Added **Keep original formats** for folder and ZIP exports, including local dataset companions and supported VRT sources.
+- Preserved layer filters and table selections while copying shared databases once, including committed SQLite log data.
+- Added a whole-dataset warning and blocked source copies with pending file edits.
+- Preserved embedded and separate Memory Layer Saver files and recovered saved features for portable snapshots.
+- Added restore checks for .mldata versions 1–3 and safeguards against conflicting or stale data.
+
 ## v1.2.0
 
 - Captured field and expression results for current atlas pictures, HTML URLs and inline images.

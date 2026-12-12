@@ -771,6 +771,248 @@ class ExportTests(unittest.TestCase):
             QgsApplication.imageCache().pathAsImage(path, QSize(), True, 1.0)[0].isNull()
         )
 
+    def saved_memory(self, version=2, loaded=False):
+        layer = QgsVectorLayer(
+            "Point?crs=epsg:4326&field=fid:integer&field=code:string", "Saved", "memory"
+        )
+        layer.setId("Saved_00000000_0000_0000_0000_000000000001")
+        self.p.addMapLayer(layer)
+        data = (ROOT / "tests" / "fixtures" / f"saved{version}.mldata").read_bytes()
+        if loaded:
+            f = QgsFeature(layer.fields())
+            f.setGeometry(QgsGeometry.fromWkt("Point (18 47)"))
+            f.setAttributes([38, "Őrség"])
+            self.assertTrue(layer.dataProvider().addFeatures([f])[0])
+        return layer, data
+
+    def test_native_mldata_sidecar(self):
+        layer, data = self.saved_memory()
+        self.save()
+        external = Path(str(self.src) + ".mldata")
+        external.write_bytes(data)
+        out = self.export(vector_format=b.ORIGINAL, archive=True)
+        self.assertEqual(layer.featureCount(), 0)
+        external.unlink()
+        root = self.d / "trip"
+        with ZipFile(out) as z:
+            z.extractall(root)
+        report = json.loads((root / "manifest.json").read_text())
+        self.assertTrue(report["requires_external"])
+        self.assertEqual(report["layers"][0]["features"], 1)
+        self.assertEqual(report["memory_data"], "Travel.qgz.mldata")
+        self.assertEqual((root / report["memory_data"]).read_bytes(), data)
+        restored = QgsProject()
+        self.addCleanup(restored.clear)
+        self.assertTrue(restored.read(str(root / "Travel.qgz")))
+        b.memory_data.verify(restored, root / "Travel.qgz", report["layers"])
+        copy = restored.mapLayer(layer.id())
+        self.assertEqual(copy.providerType(), "memory")
+        self.assertEqual(next(copy.getFeatures())["code"], "Őrség")
+
+    def test_native_mldata_qgs_attachment(self):
+        layer, data = self.saved_memory(3, True)
+        Path(self.p.createAttachedFile("layers.mldata")).write_bytes(data)
+        self.save(".qgs")
+        out = self.export(vector_format=b.ORIGINAL)
+        with ZipFile(out / "Travel.qgz") as z:
+            self.assertEqual(
+                z.read(next(x for x in z.namelist() if x.endswith("layers.mldata"))), data
+            )
+        report = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(report["memory_data"], "embedded")
+        self.assertEqual(report["layers"][0]["mldata_version"], 3)
+        self.assertEqual(layer.featureCount(), 1)
+
+    def test_native_mldata_to_snapshot(self):
+        layer, data = self.saved_memory(3)
+        Path(self.p.createAttachedFile("layers.mldata")).write_bytes(data)
+        self.save()
+        out = self.export()
+        copy = self.reopen(out)
+        self.assertEqual(layer.featureCount(), 0)
+        row = next(copy.mapLayer(layer.id()).getFeatures())
+        self.assertEqual(row["code"], "Őrség")
+        self.assertEqual(row.geometry().asWkt(), "Point (18 47)")
+
+    def test_native_mldata_legacy(self):
+        layer, data = self.saved_memory()
+        # v1 has no subset QString following the layer ID.
+        end = 28 + int.from_bytes(data[24:28], "big")
+        self.save()
+        Path(str(self.src) + ".mldata").write_bytes(
+            data[:20] + (1).to_bytes(4, "big") + data[24:end] + data[end + 4 :]
+        )
+        copy = self.reopen(self.export())
+        self.assertEqual(next(copy.mapLayer(layer.id()).getFeatures())["code"], "Őrség")
+
+    def test_native_mldata_conflict(self):
+        _, data = self.saved_memory()
+        Path(self.p.createAttachedFile("layers.mldata")).write_bytes(data)
+        self.save()
+        Path(str(self.src) + ".mldata").write_bytes(data + b"x")
+        with self.assertRaisesRegex(b.PackageError, "Conflicting"):
+            self.export(vector_format=b.ORIGINAL)
+
+    def test_native_mldata_stale(self):
+        layer, data = self.saved_memory(3, True)
+        self.save()
+        Path(str(self.src) + ".mldata").write_bytes(data)
+        fid = next(layer.getFeatures()).id()
+        self.assertTrue(layer.dataProvider().changeAttributeValues({fid: {1: "new"}}))
+        with self.assertRaisesRegex(b.PackageError, "differs"):
+            self.export(vector_format=b.ORIGINAL)
+        self.assertTrue(layer.startEditing())
+        self.assertTrue(layer.changeAttributeValue(fid, 1, "edited"))
+        copy = self.reopen(self.export(vector_format=b.ORIGINAL))
+        self.assertEqual(next(copy.mapLayer(layer.id()).getFeatures())["code"], "edited")
+
+    def test_native_mldata_unloaded_edits(self):
+        layer, data = self.saved_memory()
+        self.save()
+        Path(str(self.src) + ".mldata").write_bytes(data)
+        self.assertTrue(layer.startEditing())
+        self.assertTrue(layer.addFeature(QgsFeature(layer.fields())))
+        with self.assertRaisesRegex(b.PackageError, "unloaded"):
+            self.export(vector_format=b.ORIGINAL)
+
+    def test_native_mldata_corrupt(self):
+        layer, data = self.saved_memory()
+        self.save()
+        Path(str(self.src) + ".mldata").write_bytes(data[:-6])
+        with self.assertRaisesRegex(b.PackageError, "Memory Layer Saver"):
+            self.export(vector_format=b.ORIGINAL)
+        self.assertFalse((self.d / "Travel").exists())
+        self.assertEqual(layer.featureCount(), 0)
+
+    def test_native_live_scratch(self):
+        layer = self.vector()
+        self.save()
+        out = self.export(vector_format=b.ORIGINAL)
+        restored = self.reopen(out)
+        self.assertEqual(next(restored.mapLayer(layer.id()).getFeatures())["code"], "Őrség")
+        self.assertEqual(restored.mapLayer(layer.id()).providerType(), "ogr")
+
+    def test_native_delimited_text(self):
+        path = self.d / "survey 1.csv"
+        path.write_text("x,y,code\n12,34,water\n")
+        layer = QgsVectorLayer(
+            path.as_uri() + "?type=csv&xField=x&yField=y&crs=EPSG:4326", "Sites", "delimitedtext"
+        )
+        self.assertTrue(layer.isValid())
+        self.p.addMapLayer(layer)
+        self.p.setFilePathStorage(Qgis.FilePathType.Absolute)
+        self.save()
+        content = path.read_bytes()
+        out = self.export(vector_format=b.ORIGINAL, archive=True)
+        path.unlink()
+        root = self.d / "moved"
+        with ZipFile(out) as z:
+            z.extractall(root)
+        copy = QgsProject()
+        self.addCleanup(copy.clear)
+        self.assertTrue(copy.read(str(root / "Travel.qgz")))
+        saved = copy.mapLayer(layer.id())
+        self.assertEqual(saved.providerType(), "delimitedtext")
+        self.assertEqual(b.native.source(saved).read_bytes(), content)
+        self.assertEqual(next(saved.getFeatures()).geometry().asWkt(), "Point (12 34)")
+
+    def test_native_shapefile_geojson(self):
+        source = self.vector()
+        files = self.d / "Survey"
+        files.mkdir()
+        for driver, ext in [("ESRI Shapefile", "shp"), ("GeoJSON", "geojson")]:
+            opts = QgsVectorFileWriter.SaveVectorOptions()
+            opts.driverName = driver
+            result = QgsVectorFileWriter.writeAsVectorFormatV3(
+                source, str(files / ("map." + ext)), self.p.transformContext(), opts
+            )
+            self.assertEqual(result[0], QgsVectorFileWriter.WriterError.NoError)
+        self.p.clear()
+        for ext in ["shp", "geojson"]:
+            self.p.addMapLayer(QgsVectorLayer(str(files / ("map." + ext)), "Survey", "ogr"))
+        (files / "map.shp.xml").write_text("<metadata/>")
+        (files / "other.txt").write_text("private")
+        self.save()
+        out = self.export(vector_format=b.ORIGINAL, archive=True)
+        with ZipFile(out) as z:
+            paths = {Path(f).name: f for f in z.namelist()}
+            for ext in ("shp", "dbf", "shx", "prj", "geojson", "shp.xml"):
+                name = "map." + ext
+                self.assertEqual(z.read(paths[name]), (files / name).read_bytes())
+            self.assertNotIn("other.txt", paths)
+        files.rename(self.d / "offline")
+        restored = self.reopen(out)
+        for layer in restored.mapLayers().values():
+            self.assertEqual(next(layer.getFeatures())["code"], "Őrség")
+
+    def test_native_vrt(self):
+        l = self.raster(True)
+        self.save()
+        out = self.export(vector_format=b.ORIGINAL)
+        (self.d / "dem.vrt").unlink()
+        (self.d / "elevation.tif").unlink()
+        copy = self.reopen(out)
+        uri = copy.mapLayer(l.id()).source()
+        self.assertTrue(uri.endswith(".vrt"))
+        self.assertEqual(gdal.Open(uri).ReadAsArray().tolist(), [[17] * 4] * 3)
+
+    def test_native_shared_gpkg(self):
+        import sqlite3
+
+        source = self.vector(rows=((42, "first"), (53, "second")))
+        path = self.d / "Mixed survey.gpkg"
+        opts = QgsVectorFileWriter.SaveVectorOptions()
+        opts.driverName = "GPKG"
+        opts.layerName = "sites"
+        self.assertEqual(
+            QgsVectorFileWriter.writeAsVectorFormatV3(
+                source, str(path), self.p.transformContext(), opts
+            )[0],
+            QgsVectorFileWriter.WriterError.NoError,
+        )
+        self.p.clear()
+        connection = sqlite3.connect(path)
+        self.addCleanup(connection.close)
+        connection.execute("PRAGMA journal_mode=WAL")
+        for code in ("first", "second"):
+            layer = QgsVectorLayer(
+                str(path) + f"|layername=sites|subset=code='{code}'", "sites", "ogr"
+            )
+            self.assertTrue(layer.isValid())
+            self.p.addMapLayer(layer)
+        self.save()
+        connection.execute("CREATE TABLE other(note TEXT)")
+        connection.execute("INSERT INTO other VALUES ('committed')")
+        connection.commit()
+        out = self.export(vector_format=b.ORIGINAL)
+        self.assertEqual(len(list(out.rglob("*.gpkg"))), 1)
+        connection.close()
+        path.rename(self.d / "offline.gpkg")
+        copy = self.reopen(out)
+        self.assertCountEqual(
+            [next(l.getFeatures())["code"] for l in copy.mapLayers().values()], ["first", "second"]
+        )
+        for layer in copy.mapLayers().values():
+            self.assertTrue(layer.subsetString())
+            self.assertIn("layername=sites", layer.source())
+        with sqlite3.connect(next((self.d / "moved elsewhere").rglob("*.gpkg"))) as db:
+            self.assertEqual(db.execute("SELECT note FROM other").fetchone()[0], "committed")
+            self.assertEqual(db.execute("SELECT count(*) FROM sites").fetchone()[0], 2)
+
+    def test_native_pending_edits_blocked(self):
+        layer = self.vector()
+        self.save()
+        out = self.export()
+        self.p.clear()
+        self.assertTrue(self.p.read(str(out / "Travel.qgz")))
+        layer = next(iter(self.p.mapLayers().values()))
+        self.assertTrue(layer.startEditing())
+        self.assertTrue(layer.changeAttributeValue(next(layer.getFeatures()).id(), 2, "changed"))
+        with self.assertRaisesRegex(b.PackageError, "Save layer edits"):
+            b.export_project(self.p, self.d, "Other", vector_format=b.ORIGINAL)
+        self.assertTrue(layer.isModified())
+        self.assertFalse((self.d / "Other").exists())
+
     def test_widget_paths_after_move(self):
         from qgis.core import QgsEditorWidgetSetup, QgsValueRelationFieldFormatter
 

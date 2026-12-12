@@ -37,6 +37,8 @@ from qgis.PyQt.QtWidgets import (
 from . import layout_fonts
 from .bundle import (
     GPKG,
+    ORIGINAL,
+    SAVED,
     SHP,
     LINK,
     INVALID,
@@ -141,7 +143,7 @@ class PackageDialog(QDialog):
         self.kind = QComboBox()
         self.kind.addItems(["Folder", "ZIP archive"])
         self.format = QComboBox()
-        self.format.addItems([GPKG, SHP])
+        self.format.addItems([GPKG, SHP, ORIGINAL])
         default = (
             str(Path(self.project.fileName()).parent)
             if self.project.fileName()
@@ -151,7 +153,7 @@ class PackageDialog(QDialog):
         browse = QPushButton("Browse…")
         browse.clicked.connect(self.browse)
         for col, (text, control) in enumerate(
-            [("Package name", self.name), ("Output", self.kind), ("Vectors", self.format)]
+            [("Package name", self.name), ("Output", self.kind), ("Data format", self.format)]
         ):
             form.addWidget(heading(text), 0, col)
             form.addWidget(control, 1, col)
@@ -291,6 +293,11 @@ class PackageDialog(QDialog):
             )
             + "Pending edits are copied. Check font licenses, forms and connection details before sharing."
         )
+        if self.format.currentText() == ORIGINAL:
+            note = "Whole files include filtered rows and unused tables. Save file edits first. Scratch layers use GeoPackage."
+            if any(i.action == SAVED for i in self.items):
+                note += " Saved memory layers require Memory Layer Saver."
+            self.details.setText(note)
         self.validate()
 
     def validate(self):
@@ -311,7 +318,7 @@ class PackageDialog(QDialog):
             if not self.items:
                 error = "Add at least one layer to the project."
             elif any(i.action == INVALID for i in self.items):
-                error = "Repair unavailable layers before packaging."
+                error = next(i.reason for i in self.items if i.action == INVALID)
             elif any(i.action == LINK for i in self.items) and not self.links.isChecked():
                 error = "Confirm the linked layers above to continue."
             elif not name or safe_name(name) != name:

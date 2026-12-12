@@ -21,7 +21,8 @@ from qgis.core import (
     QgsVectorLayer,
 )
 
-from . import datasets, layout_assets
+from . import datasets, layout_assets, memory_data, native
+from .native import ORIGINAL, NATIVE, SAVED
 
 LOCAL = "Copy dataset"
 PROJECT = "In project"
@@ -69,6 +70,7 @@ def project_file(project):
 def plan(project, vector_format=GPKG):
     """Keep live references for services which cannot be packaged as local data."""
     items = []
+    saver = bool(memory_data.candidates(project))
     for key, layer in project.mapLayers().items():
         reason = ""
         if not layer.isValid():
@@ -91,6 +93,11 @@ def plan(project, vector_format=GPKG):
                 action, reason = LOCAL, layer.providerType()
             else:
                 action, reason = LINK, "External dataset or service"
+        elif vector_format == ORIGINAL and native.source(layer):
+            if isinstance(layer, QgsVectorLayer) and layer.isModified():
+                action, reason = INVALID, "Save layer edits first or select GeoPackage"
+            else:
+                action, reason = NATIVE, "Whole dataset, including hidden rows and tables"
         elif isinstance(layer, QgsVectorLayer):
             if layer.providerType().lower() in (
                 "wfs",
@@ -99,6 +106,14 @@ def plan(project, vector_format=GPKG):
                 "oapif",
             ):
                 action, reason = LINK, "Live query or service"
+            elif vector_format == ORIGINAL:
+                if memory_data.enabled(layer) and saver and not layer.isModified():
+                    action, reason = (
+                        SAVED,
+                        "Saved layers need Memory Layer Saver. Other scratch layers use GeoPackage.",
+                    )
+                else:
+                    action, reason = GPKG, "Snapshot of live data, including pending edits"
             else:
                 action = vector_format
                 if layer.isModified():
@@ -345,7 +360,7 @@ def _widget_sources(doc, changes):
                     opts[name].setAttribute("value", value)
 
 
-def _patch(doc, nodes, changes):
+def _patch(doc, nodes, changes, preserved):
     _widget_sources(doc, changes)
     for atlas in doc.getElementsByTagName("Atlas"):
         change = changes.get(atlas.getAttribute("coverageLayer"))
@@ -357,7 +372,7 @@ def _patch(doc, nodes, changes):
         _set_text(_element(node, "datasource"), uri)
         p = _element(node, "provider")
         _set_text(p, provider)
-        if provider != "ogr":
+        if provider != "ogr" or key in preserved:
             continue
         p.setAttribute("encoding", "UTF-8")
         subset = _element(node, "subsetString")
@@ -456,6 +471,7 @@ def _verify(project, saved, records, original_doc):
         if z.testzip():
             raise PackageError("Project attachment integrity check failed.")
     # Avoid opening services while verifying the other layers of a mixed project.
+    original_saved = saved
     external = {r["id"] for r in records if r["action"] == LINK and "plugin" not in r}
     if external:
         doc, member = _snapshot(saved)
@@ -481,6 +497,7 @@ def _verify(project, saved, records, original_doc):
             project.mainAnnotationLayer().items()
         ):
             raise PackageError("Main annotations did not restore.")
+        memory_data.verify(restored, original_saved, records)
         for row in records:
             key = row["id"]
             if key in external or key == project.mainAnnotationLayer().id():
@@ -488,10 +505,26 @@ def _verify(project, saved, records, original_doc):
             original, layer = project.mapLayer(key), restored.mapLayer(key)
             valid = layer.isValid() and layer.type() == original.type()
             if valid and "file" in row:
-                path = datasets.source_file(layer)
+                path = (
+                    native.source(layer) if row["action"] == NATIVE else datasets.source_file(layer)
+                )
                 valid = (
                     path is not None and path.resolve() == (saved.parent / row["file"]).resolve()
                 )
+            if valid and row["action"] == NATIVE:
+                valid = layer.providerType() == original.providerType()
+                if isinstance(layer, QgsVectorLayer):
+                    valid = (
+                        valid
+                        and layer.subsetString() == original.subsetString()
+                        and layer.fields().names() == original.fields().names()
+                    )
+                elif isinstance(layer, QgsRasterLayer):
+                    valid = valid and (layer.width(), layer.height(), layer.bandCount()) == (
+                        original.width(),
+                        original.height(),
+                        original.bandCount(),
+                    )
             if valid and "plugin" in row:
                 valid = layer.pluginLayerType() == row["plugin"]
             if valid and "features" in row:
@@ -558,7 +591,7 @@ def export_project(
     parent = Path(parent)
     if not parent.is_dir() or not name or safe_name(name) != name:
         raise PackageError("Choose an existing folder and a valid package name.")
-    if vector_format not in (GPKG, SHP):
+    if vector_format not in (GPKG, SHP, ORIGINAL):
         raise PackageError("Unknown vector format.")
     target = parent / (name + ".zip" if archive else name)
     if os.path.lexists(target):
@@ -577,6 +610,12 @@ def export_project(
     with tempfile.TemporaryDirectory(prefix=".qconsolidate-", dir=parent) as tmp:
         folder = Path(tmp) / "project"
         folder.mkdir()
+        sources = native.Store(_copy_file)
+        preserved = set()
+        try:
+            memory = memory_data.load(project, Path(tmp))
+        except Exception as exc:
+            raise PackageError(f"Could not read Memory Layer Saver data · {exc}") from exc
         for index, item in enumerate(items):
 
             def step(value, i=index, title=item.name):
@@ -597,9 +636,50 @@ def export_project(
                 row["plugin"] = layer.pluginLayerType()
             if item.action in (LINK, PROJECT):
                 continue
+            saved_layer = memory.layers.get(item.id)
+            if saved_layer is not None:
+                if (
+                    layer.isModified()
+                    and layer.dataProvider().featureCount() == 0
+                    and saved_layer.featureCount() > 0
+                ):
+                    raise PackageError(
+                        item.name
+                        + " has pending edits over unloaded .mldata. Preserve your edits separately and load the saved data first."
+                    )
+                if not layer.isModified() and layer.featureCount() == 0:
+                    layer = saved_layer
+                    row["note"] = "Recovered from .mldata"
+                if item.action == SAVED:
+                    if layer is not saved_layer and not memory_data.same_rows(layer, saved_layer):
+                        raise PackageError(
+                            item.name
+                            + " differs from .mldata. Save it with Memory Layer Saver or use GeoPackage."
+                        )
+                    row.update(
+                        features=saved_layer.featureCount(),
+                        mldata_version=memory.version,
+                        note="Requires Memory Layer Saver"
+                        + (" Danzig" if memory.version >= 3 else ""),
+                    )
+                    continue
+            if item.action == SAVED:
+                row.update(action=GPKG, note="Scratch layer without a saved .mldata entry")
             sub = folder / "data" / f"{index + 1:03d}_{safe_name(item.name) or 'layer'}"
-            sub.mkdir(parents=True)
             try:
+                if item.action == NATIVE:
+                    path = native.source(layer)
+                    output = sources.save(path, sub, step)
+                    row["file"] = output.relative_to(folder).as_posix()
+                    changes[item.id] = (
+                        native.relative_uri(layer, path, "./" + row["file"]),
+                        layer.providerType(),
+                    )
+                    preserved.add(item.id)
+                    if isinstance(layer, QgsVectorLayer) and layer.featureCount() >= 0:
+                        row["features"] = layer.featureCount()
+                    continue
+                sub.mkdir(parents=True)
                 if item.action == LOCAL:
                     output, uri, row["files"] = _dataset(
                         project, layer, nodes[item.id], folder, sub, step
@@ -607,9 +687,9 @@ def export_project(
                     changes[item.id] = (uri, layer.providerType())
                     row["file"] = output.relative_to(folder).as_posix()
                     continue
-                if item.action in (GPKG, SHP):
+                if row["action"] in (GPKG, SHP):
                     output, count = _vector(
-                        layer, sub / "features", item.action, project.transformContext(), step
+                        layer, sub / "features", row["action"], project.transformContext(), step
                     )
                     row["features"] = count
                     provider = "ogr"
@@ -623,7 +703,7 @@ def export_project(
             row["file"] = output.relative_to(folder).as_posix()
             changes[item.id] = ("./" + row["file"], provider)
         progress(86, "Writing project")
-        _patch(doc, nodes, changes)
+        _patch(doc, nodes, changes, preserved)
         try:
             resources = layout_assets.collect(
                 doc,
@@ -643,6 +723,14 @@ def export_project(
             layout_warnings.extend(warnings)
         saved = folder / (name + ".qgz")
         _project_copy(src, member, doc, saved)
+        saver_file = None
+        if vector_format == ORIGINAL and (memory.sidecar or memory.embedded):
+            saver_file = memory.publish(
+                saved,
+                lambda source, target: _copy_file(
+                    source, target, lambda _: progress(86, "Copying memory layer data")
+                ),
+            )
         if set(_nodes(_snapshot(saved)[0])) != set(nodes):
             raise PackageError("The bundled project could not be verified.")
         progress(87, "Checking restored layers")
@@ -651,11 +739,13 @@ def export_project(
             json.dumps(
                 {
                     "project": saved.name,
+                    "format": vector_format,
+                    "memory_data": saver_file,
                     "qgis": Qgis.QGIS_VERSION,
                     "verification": verification,
                     **resources,
                     "requires_external": bool(warnings)
-                    or any(r["action"] == LINK for r in records),
+                    or any(r["action"] in (LINK, SAVED) for r in records),
                     "layers": records,
                 },
                 ensure_ascii=False,
