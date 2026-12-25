@@ -4,7 +4,7 @@
 
 Package a QGIS project for another computer. Choose a folder or ZIP, review the layers, and open the resulting QGZ with its local data alongside it.
 
-**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.4.0/qconsolidate3-1.4.0.zip)** · [Processing guide](#run-from-qgis-processing) · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
+**[Download the plugin ZIP](https://github.com/danzig666/qconsolidate3/releases/download/v1.4.1/qconsolidate3-1.4.1.zip)** · [Processing guide](#run-from-qgis-processing) · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/danzig666/qconsolidate3/releases/latest) · [Layer coverage and restore tests](docs/layer-coverage.md)
 
 QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 
@@ -15,11 +15,11 @@ QGIS 3.40+ and QGIS 4 · Qt 5 and Qt 6 · AGPL-3.0-or-later
 *This 17-second walkthrough uses a sample project in QGIS 4.4. We moved the extracted project, hid the original terrain file and verified that all seven layers loaded from the copy.* [View the restored map as a still image](docs/restored.png) · [Follow the written steps](#package-your-project)
 
 > [!IMPORTANT]
-> **Check the layer plan before going offline.** Version 1.4.0 handles all nine QGIS layer types and reopens local layers before publishing. **Keep linked** means the recipient still needs a service, dataset or plugin. Rebuild older packages from the originals to recover previously omitted files. [See the restore results](docs/layer-coverage.md).
+> **Check the layer plan before going offline.** Version 1.4.1 handles all nine QGIS layer types and reopens local layers before publishing. **Keep linked** means the recipient still needs a service, dataset or plugin. Rebuild older packages from the originals to recover previously omitted files. [See the restore results](docs/layer-coverage.md).
 
 ## Install
 
-1. Download **qconsolidate3-1.4.0.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
+1. Download **qconsolidate3-1.4.1.zip** from the release assets. Leave the plugin ZIP intact. GitHub's automatic source archives have a different directory structure.
 2. In QGIS, open **Plugins → Manage and Install Plugins → Install from ZIP**. Select the file and install it.
 3. Enable **QConsolidate3**. Click the stacked map icon or choose **Plugins → QConsolidate → Package project**.
 

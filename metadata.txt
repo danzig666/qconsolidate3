@@ -2,7 +2,7 @@
 name=QConsolidate3
 description=Package QGIS projects with local data, tiles, meshes, point clouds, scenes and attachments.
 about=Build a new project copy without editing the sources. Review the layer plan, keep online layers linked by choice, preserve local formats and saved memory layers, convert vectors to GeoPackage or Shapefile and package raster data with a manifest. Retains layer IDs, groups and project attachments.
-version=1.4.0
+version=1.4.1
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 supportsQt6=True
@@ -17,7 +17,11 @@ tracker=https://github.com/danzig666/qconsolidate3/issues
 repository=https://github.com/danzig666/qconsolidate3
 experimental=False
 deprecated=False
-changelog=1.4.0
+changelog=1.4.1
+    - Fixed line breaks and tabs being lost in the packaged project, which joined multi-line layout labels and could break multi-line label expressions.
+    - Fixed packaging to GeoPackage when a GeoPackage layer has new features that are not saved yet.
+    - Fixed missing atlas pictures on Windows when their path is an expression with @project_folder.
+    1.4.0
     - Package the current project or a saved QGS or QGZ with QGIS Processing.
     - Run folder and ZIP exports from the toolbox, PyQGIS or qgis_process.
     - Return package paths, layer counts, dependency status and warnings.

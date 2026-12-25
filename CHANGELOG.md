@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v1.4.1
+
+- Fixed line breaks and tabs being lost in the packaged project, which joined multi-line layout labels and could break multi-line label expressions.
+- Fixed packaging to GeoPackage when a GeoPackage layer has new features that are not saved yet.
+- Fixed missing atlas pictures on Windows when their path is an expression with `@project_folder`.
+
 ## v1.4.0
 
 - Added **Package project** to the QGIS Processing Toolbox for current projects and saved QGS or QGZ files.

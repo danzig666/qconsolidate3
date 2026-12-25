@@ -1,7 +1,6 @@
 """Capture picture and HTML URL results without moving the open project's atlas."""
 
 from qgis.core import QgsExpression, QgsExpressionContextScope, QgsFeatureRequest
-from pathlib import Path
 
 
 def _contexts(layout, item, tick):
@@ -73,10 +72,11 @@ def capture(layout_node, project, resources):
             if value.startswith(("base64:", "data:")):
                 continue
             # Normalize project-relative expression results on both sides of the move.
-            original = Path(project.fileName()).parent.as_posix()
+            # @project_folder has backslashes on Windows, so take its value as the expression sees it.
+            original = QgsExpression("@project_folder").evaluate(context) or ""
             key = (
                 value.replace(original, "@ROOT@")
-                if "@project_folder" in expression.lower()
+                if original and "@project_folder" in expression.lower()
                 else value
             )
             if key in mapping:

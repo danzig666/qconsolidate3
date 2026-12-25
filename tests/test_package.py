@@ -18,6 +18,7 @@ from osgeo import gdal
 from qgis.core import (
     Qgis,
     QgsApplication,
+    QgsPalLayerSettings,
     QgsProcessingContext,
     QgsProcessingFeedback,
     QgsProject,
@@ -27,6 +28,8 @@ from qgis.core import (
     QgsRasterLayer,
     QgsRelation,
     QgsVectorFileWriter,
+    QgsVectorLayerSimpleLabeling,
+    QgsVectorLayerUtils,
 )
 from qgis.PyQt.QtWidgets import QMainWindow
 from qgis.PyQt.QtCore import QT_VERSION_STR
@@ -389,6 +392,59 @@ class ExportTests(unittest.TestCase):
         self.assertEqual([f["fid"] for f in out.getFeatures()], [42])
         self.assertEqual(out.subsetString(), "")
         self.assertEqual(QgsVectorLayer(str(source), "all", "ogr").featureCount(), 2)
+
+    def test_unsaved_new_features_of_a_geopackage(self):
+        original = self.vector(rows=((1, "one"), (7, "seven"), (9, "nine")))
+        source = self.d / "source.gpkg"
+        opts = QgsVectorFileWriter.SaveVectorOptions()
+        opts.driverName = "GPKG"
+        opts.layerOptions = ["FID=fid"]
+        QgsVectorFileWriter.writeAsVectorFormatV3(
+            original, str(source), self.p.transformContext(), opts
+        )
+        self.p.clear()
+        l = QgsVectorLayer(str(source), "Real table", "ogr")
+        self.p.addMapLayer(l)
+        self.save()
+        self.assertTrue(l.startEditing())
+        self.assertTrue(l.deleteFeature(9))
+        for code in ("new 1", "new 2"):
+            point = QgsGeometry.fromWkt("Point (19 47)")
+            self.assertTrue(
+                l.addFeature(QgsVectorLayerUtils.createFeature(l, point, {1: code}))
+            )
+        out = QgsVectorLayer(str(self.export() / "data" / "001_Real table" / "features.gpkg"))
+        self.assertTrue(out.isValid())
+        values = {f["code"]: f["fid"] for f in out.getFeatures()}
+        self.assertEqual((values.pop("one"), values.pop("seven")), (1, 7))
+        self.assertEqual(set(values), {"new 1", "new 2"})
+        self.assertEqual(set(values.values()), {8, 9})
+        self.assertTrue(l.isEditable() and l.isModified())
+        l.rollBack()
+
+    def test_line_breaks_in_project_attributes(self):
+        text = '-- comment\n"code" || \'\n\' ||\t\'<b>\'\r\n'
+        xml = "<!DOCTYPE qgis PUBLIC 'a' 'b'><qgis><!-- a\n<b\nc> --><l/><n><![CDATA[<x\ny>]]></n></qgis>"
+        doc = b.minidom.parseString(xml)
+        doc.getElementsByTagName("l")[0].setAttribute("text", text)
+        doc.getElementsByTagName("l")[0].setAttribute("plain", "a &#10; b")
+        copy = b.minidom.parseString(b._project_xml(doc))
+        node = copy.getElementsByTagName("l")[0]
+        self.assertEqual(node.getAttribute("text"), text)
+        self.assertEqual(node.getAttribute("plain"), "a &#10; b")
+        self.assertEqual(copy.getElementsByTagName("n")[0].firstChild.data, "<x\ny>")
+        self.assertEqual(copy.documentElement.firstChild.data, " a\n<b\nc> ")
+
+        l = self.vector()
+        settings = QgsPalLayerSettings()
+        settings.fieldName = text
+        settings.isExpression = True
+        l.setLabeling(QgsVectorLayerSimpleLabeling(settings))
+        self.save()
+        p = QgsProject()
+        self.addCleanup(p.clear)
+        self.assertTrue(p.read(str(self.export() / "Travel.qgz")))
+        self.assertEqual(p.mapLayer(l.id()).labeling().settings().fieldName, text)
 
     def test_linked_xyz_needs_consent(self):
         layer = QgsRasterLayer(

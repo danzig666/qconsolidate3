@@ -163,6 +163,8 @@ def _vector(layer, base, fmt, context, step):
     names = {name.casefold() for name in fields.names()}
     opts = QgsVectorFileWriter.SaveVectorOptions()
     opts.fileEncoding = "UTF-8"
+    key = None
+    next_key = 1
     if fmt == GPKG:
         path = base.with_suffix(".gpkg")
         opts.driverName = "GPKG"
@@ -178,6 +180,11 @@ def _vector(layer, base, fmt, context, step):
             and keys[0] in indices
         ):
             fid = source.at(keys[0]).name()
+            key = indices.index(keys[0])
+            if layer.editBuffer() and layer.editBuffer().addedFeatures():
+                # Unsaved new features have no key yet and are read first: number them after the rest.
+                used = (f.attribute(keys[0]) for f in layer.getFeatures())
+                next_key = max((v for v in used if isinstance(v, int)), default=0) + 1
         opts.layerOptions = [
             "FID=" + fid,
             "GEOMETRY_NAME=" + _free_field("qc_geom", names),
@@ -203,6 +210,9 @@ def _vector(layer, base, fmt, context, step):
                 step(count / max(expected, count + 1))
             output = QgsFeature(fields)
             output.setAttributes([original.attribute(i) for i in indices])
+            if key is not None and not isinstance(output.attribute(key), int):
+                output.setAttribute(key, next_key)
+                next_key += 1
             if fmt == SHP and any(
                 isinstance(v, str) and len(v.encode("utf-8")) > 254 for v in output.attributes()
             ):
@@ -402,10 +412,28 @@ def _patch(doc, nodes, changes, preserved):
                         _set_text(flag, "false")
 
 
+def _project_xml(doc):
+    """Serialise the project with the line breaks and tabs of its attribute values.
+
+    minidom writes them unescaped before Python 3.13 and the next reader turns them into spaces,
+    which joins the lines of labels and expressions.
+    """
+
+    def escape(match):
+        tag = match.group()
+        if tag.startswith(("<!", "<?")):
+            return tag
+        return tag.replace("\n", "&#10;").replace("\t", "&#9;")
+
+    xml = doc.toxml(encoding="utf-8").decode("utf-8")
+    xml = re.sub(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[^>]*>", escape, xml, flags=re.DOTALL)
+    return xml.replace("\r", "&#13;").encode("utf-8")
+
+
 def _project_copy(path, member, doc, dest):
     """Preserve attachments and the auxiliary SQLite database without extracting the archive."""
     with ZipFile(dest, "x", ZIP_DEFLATED, allowZip64=True) as out:
-        out.writestr(dest.stem + ".qgs", doc.toxml(encoding="utf-8"))
+        out.writestr(dest.stem + ".qgs", _project_xml(doc))
         plain = path.suffix.lower() == ".qgs"
         archive = path
         if plain:
